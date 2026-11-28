@@ -429,14 +429,15 @@ echo "proxy_set_header Authorization x;" > "${MCLOUD}/configuration/stf-proxy/md
 zbr doctor
 check_contains "locations without the header fail" "The locations of stf-proxy do not pass the node of the token" "$OUT"
 echo "proxy_set_header X-MCloud-Node \$mdm_node;" > "${MCLOUD}/configuration/stf-proxy/mdm/server-mdm.conf"
-printf '%s\n' 'msg="mcloud-mdm started"' 'msg="node call refused: no node"' > "${WORK}/mdm-logs"
+printf '%s\n' 'msg="== mcloud-mdm 0.1 . device listener :8080"' 'msg="mcloud-mdm started"' 'msg="node call refused: no node"' > "${WORK}/mdm-logs"
 zbr doctor
 check_contains "an mcloud-mdm without the setting is a warning" "mcloud-mdm did not confirm MDM_ENFORCE_NODE_BINDING at its start" "$OUT"
-printf '%s\n' 'msg="MDM_ENFORCE_NODE_BINDING: the nodes act on the MDM of their own devices only"' 'msg="mcloud-mdm started"' \
+printf '%s\n' 'msg="== mcloud-mdm 0.1 . device listener :8080"' 'msg="MDM_ENFORCE_NODE_BINDING: the nodes act on the MDM of their own devices only"' 'msg="mcloud-mdm started"' 'msg="== mcloud-mdm 0.1 . device listener :8080"' 'msg="mcloud-mdm started"' \
   > "${WORK}/mdm-logs"
 zbr doctor
 check_contains "the confirmation of an earlier start does not count" "mcloud-mdm did not confirm" "$OUT"
-printf '%s\n' 'msg="mcloud-mdm started"' 'msg="MDM_ENFORCE_NODE_BINDING: the nodes act on the MDM of their own devices only"' \
+# the order of mcloud-mdm: the banner, the confirmation, then "mcloud-mdm started"
+printf '%s\n' 'msg="== mcloud-mdm 0.1 . device listener :8080"' 'msg="mcloud-mdm started"' 'msg="== mcloud-mdm 0.1 . device listener :8080"' 'msg="MDM_ENFORCE_NODE_BINDING: the nodes act on the MDM of their own devices only"' 'msg="mcloud-mdm started"' \
   > "${WORK}/mdm-logs"
 echo 'msg="node call refused: the proxy names no node (X-MCloud-Node)"' > "${WORK}/mdm-logs-recent"
 zbr doctor
