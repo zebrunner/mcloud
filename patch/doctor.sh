@@ -646,8 +646,9 @@ doctor_mdm() {
     doctor_fail "The locations of stf-proxy do not pass the node of the token (X-MCloud-Node): mcloud-mdm refuses every MDM call of the nodes." "./zebrunner.sh start writes them"
     return 0
   fi
-  # the log of mcloud-mdm since its last start
-  logs="$(docker logs mcloud-mdm 2>&1 | awk '/mcloud-mdm started/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }')"
+  # the log of mcloud-mdm since its last start: a start begins with the banner of the device listener, the
+  # confirmation comes before "mcloud-mdm started"
+  logs="$(docker logs mcloud-mdm 2>&1 | awk '/mcloud-mdm .*device listener/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }')"
   if ! grep -q 'MDM_ENFORCE_NODE_BINDING: the nodes act' <<< "$logs"; then
     doctor_warn "mcloud-mdm did not confirm MDM_ENFORCE_NODE_BINDING at its start: a TAG_MDM before the binding ignores it, every node acts on every device." \
       "update TAG_MDM, then ./zebrunner.sh restart; docker logs mcloud-mdm"
