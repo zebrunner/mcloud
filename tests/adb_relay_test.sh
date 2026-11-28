@@ -143,6 +143,15 @@ server {
 }' "$(devices_of_json <<< "$PRETTY" | relay_devices 1024 65535 "" | servers_of "10.0.0.53 [fd00::53]")"
 check "no server of a skipped device" "" \
   "$(device x n 127.0.0.1 7500 | relay_devices 1024 65535 "" | servers_of "")"
+# shellcheck disable=SC2016 # $server_port of nginx
+check "the PROXY protocol header to the node (ADB_RELAY_PROXY_PROTOCOL)" '# a of n1
+server {
+  listen 7405 so_keepalive=on;
+  proxy_protocol on;
+  proxy_pass 192.168.30.2:$server_port;
+}' "$(device a n1 192.168.30.2 7405 | relay_devices 1024 65535 "" | servers_of "" true)"
+check_not_contains "no PROXY protocol header with false" "proxy_protocol" \
+  "$(device a n1 192.168.30.2 7405 | relay_devices 1024 65535 "" | servers_of "" false)"
 
 section "the ports of the server"
 # shellcheck disable=SC2016 # $server_port of nginx
