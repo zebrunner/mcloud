@@ -395,7 +395,7 @@ The parameters are in this order and URL-safe. The node takes the ports of ZeroM
 | `./zebrunner.sh node-invite <label> <address> [<minutes>]` | an invite of a node, the join string is printed once; with the [WireGuard tunnel](#wireguard-tunnel-of-the-nodes) `node-invite <label> [<address>] [<minutes>]` |
 | `./zebrunner.sh nodes`, `nodes list` | the nodes of the registry: the label, the address, `active` or `revoked`, the time the grid last saw it, the time of its enrollment, the first characters of its key; with the WireGuard tunnel also whether it enrolled with a WireGuard key (`WIREGUARD`) |
 | `./zebrunner.sh nodes check <label>` | the diagnostics of a node, see [Diagnostics](#diagnostics) |
-| `./zebrunner.sh nodes revoke <label>` | revokes a node and restarts `stf-triproxy-app` and `stf-triproxy-dev`, which ends its open ZeroMQ sessions (the other nodes reconnect at once) |
+| `./zebrunner.sh nodes revoke <label>` | revokes a node: STF refuses its token and its key, the triproxies end its open ZeroMQ sessions within 5 seconds (the other nodes reconnect at once) |
 | `./zebrunner.sh nodes delete <label>` | removes a revoked node from the registry: its label and its address are free again |
 
 They call the STF API through `stf-proxy` on `127.0.0.1:STF_PORT` of the server (with the scheme of `STF_URL`, the certificate is not checked on the loopback address) with `STF_TOKEN` of `variables.env`, which goes to curl on its stdin and is never printed. The API answers an error without details, `docker logs stf-api` has them.
@@ -413,7 +413,7 @@ It exits with `1` and a hint when something is wrong: an unknown or revoked node
 
 ### Revocation
 
-Revoke a node that is lost or given away, whose host or settings may be read by others, or that is not needed any more: `./zebrunner.sh nodes revoke <label>`. STF refuses its token and its devices lose their binding at once (no screen); the triproxies refuse its key within 5 seconds (they read the keys every 5 seconds) and `nodes revoke` restarts them, which ends its open ZeroMQ sessions; the storage refuses its token within 30 seconds (it trusts a checked token 30 seconds); `adb-relay` drops its devices on its next sync (`ADB_RELAY_SYNC_SECONDS`, or `./zebrunner.sh restart` at once); the grid drops its Appium nodes on the next check of their token (every 60 seconds); the [WireGuard tunnel](#wireguard-tunnel-of-the-nodes) cuts it within `NODES_WG_SYNC_SECONDS`. A new invite of the label enrolls it again with a new key and token; `nodes delete` removes it.
+Revoke a node that is lost or given away, whose host or settings may be read by others, or that is not needed any more: `./zebrunner.sh nodes revoke <label>`. STF refuses its token and its devices lose their binding at once (no screen); the triproxies refuse its key and end its open ZeroMQ sessions within 5 seconds (they read the keys every 5 seconds and bind the ports of the nodes again when a key they let in is refused, [ZeroMQ of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#zeromq); the other nodes reconnect at once), also for a revocation in the UI or the API and for the old key of a node enrolled again; the storage refuses its token within 30 seconds (it trusts a checked token 30 seconds); `adb-relay` drops its devices on its next sync (`ADB_RELAY_SYNC_SECONDS`, or `./zebrunner.sh restart` at once); the grid drops its Appium nodes on the next check of their token (every 60 seconds); the [WireGuard tunnel](#wireguard-tunnel-of-the-nodes) cuts it within `NODES_WG_SYNC_SECONDS`. A new invite of the label enrolls it again with a new key and token; `nodes delete` removes it.
 
 ### Devices on the MCloud server
 
@@ -443,7 +443,7 @@ The risks that stay:
 - whoever is root on a node, or in its docker group, has its key and token and acts as that node (its devices, the sessions of its devices, its uploads) until it is revoked, not as another node;
 - without the [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes) the server reaches the screens and Appium of a node over plain HTTP and WebSocket at its address; only ZeroMQ is encrypted. Someone who takes the address of a node in its network (ARP or DNS spoofing) sees that traffic: keep the nodes in a trusted network, or turn the tunnel on;
 - the limits of `stf-proxy` are per client address: behind another proxy all the clients share one, and many addresses only slow down; the 256 bits of an invite keep the guessing hopeless anyway;
-- a revocation ends the open ZeroMQ sessions by a restart of the triproxies (all the nodes reconnect), the grid drops a revoked node within 60 seconds and the storage may accept its token for up to 60 seconds (its cache);
+- a revocation ends the open ZeroMQ sessions of the node within 5 seconds (the triproxies bind the ports of the nodes again: all the nodes reconnect once), the grid drops a revoked node within 60 seconds and the storage may accept its token for up to 60 seconds (its cache);
 - `STF_TOKEN` of `variables.env` is a token of an admin of STF: `variables.env` is readable for its owner only, see [Files and secrets](#files-and-secrets).
 
 ## Services
