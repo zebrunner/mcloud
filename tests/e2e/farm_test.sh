@@ -151,6 +151,12 @@ artifacts_uploaded() {
 
 UPLOADER_IMAGE="public.ecr.aws/zebrunner/uploader:$(sed -n 's/^UPLOADER_VERSION: *//p' "${AGENT}/versions.yml")"
 
+# triproxy_logged <text>: the log of stf-triproxy-dev has the text
+# shellcheck disable=SC2329
+triproxy_logged() {
+  docker logs stf-triproxy-dev 2>&1 | grep -qF "$1"
+}
+
 section "MCloud"
 # https with a self-signed certificate of the address of the machine: the node trusts its pin
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=${HOST_IP}" -addext "subjectAltName=IP:${HOST_IP}" \
@@ -318,5 +324,18 @@ run_check "the artifacts of the session are uploaded to S3" wait_for 300 artifac
 check_contains "the log of the session" "session.log" "$(cat "${WORK}/artifacts.txt" 2> /dev/null)"
 check_contains "the video of the session" ".mp4" "$(cat "${WORK}/artifacts.txt" 2> /dev/null)"
 cp "${WORK}/artifacts.txt" "${LOGS}/artifacts.txt" 2> /dev/null
+
+section "revocation"
+# the revocation of the node ends its open ZeroMQ sessions within seconds, with no restart of the triproxies
+# (ZEBRUNNER.md#zeromq of STF): the triproxy of the devices binds the ports of the nodes again, and the device units
+# of the node connect again with a key it refuses now
+started="$(docker inspect -f '{{.State.StartedAt}}' stf-triproxy-dev)"
+mcloud nodes revoke e2e
+check "the node is revoked" "0" "$?"
+run_check "stf-triproxy-dev ends the open ZeroMQ sessions of the revoked node" \
+  wait_for 30 triproxy_logged "ending the open connections of 1 revoked or retired node keys"
+run_check "stf-triproxy-dev refuses the key of the revoked node when its device units connect again" \
+  wait_for 30 triproxy_logged "of a revoked node (or a retired key)"
+check "stf-triproxy-dev was not restarted" "$started" "$(docker inspect -f '{{.State.StartedAt}}' stf-triproxy-dev)"
 
 finish
