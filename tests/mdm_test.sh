@@ -117,8 +117,12 @@ check "PostgreSQL and Headwind MDM share its password" "$(value mdm.env SQL_PASS
 names() {
   sed -n 's/^\([A-Z_]*\)=.*/\1/p' "${MCLOUD}/configuration/mdm/env/$1.env" | tr '\n' ' '
 }
-check "mcloud-mdm gets its tokens" "MDM_ENROLL_TOKEN NANOHUB_API_KEY MDM_ADMIN_TOKEN HMDM_PASSWORD HMDM_SHARED_SECRET " \
-  "$(names mcloud-mdm)"
+check "mcloud-mdm gets its tokens and the key of the secrets of the Android agents" \
+  "MDM_ENROLL_TOKEN NANOHUB_API_KEY MDM_ADMIN_TOKEN HMDM_PASSWORD HMDM_SHARED_SECRET MDM_ANDROID_DEVICE_KEY " "$(names mcloud-mdm)"
+device_key="$(value mdm.env MDM_ANDROID_DEVICE_KEY)"
+check "the key of the secrets of the Android agents is generated" "64" "${#device_key}"
+check "the key of the secrets of the Android agents goes to mcloud-mdm only" "configuration/mdm/env/mcloud-mdm.env" \
+  "$(cd "$MCLOUD" && grep -l "$device_key" configuration/mdm/env/*.env)"
 check "NanoHUB gets its API key, its database and its webhook" "NANOHUB_API_KEY NANOHUB_STORAGE_DSN NANOHUB_WEBHOOK_URL " \
   "$(names mcloud-mdm-nanohub)"
 check "MySQL gets its password only" "MYSQL_PASSWORD " "$(names mcloud-mdm-mysql)"
@@ -156,6 +160,11 @@ check_not_contains "no forwarding header of a client reaches the MDM" "\$http_x_
 check_not_contains "no forwarding header of a client is added to" "proxy_add_x_forwarded_for" "$locations"
 check_not_contains "the admin UI is not published by default" "/mcloud/mdm/" "$locations"
 check_not_contains "the admin token is not in the locations by default" "$admin_token" "$locations"
+check_contains "the agents of Headwind MDM go to the gateway of mcloud-mdm" "set \$upstream_agents mcloud-mdm:8080;" "$locations"
+check_not_contains "the gateway gets the URI the agents signed: no rewrite of /hmdm" "rewrite ^/hmdm" "$locations"
+check_not_contains "Headwind MDM is not published" "mcloud-mdm-hmdm" "$locations"
+check_contains "MQTT goes to the MQTT proxy of mcloud-mdm" "set \$upstream_mqtt mcloud-mdm:1883;" "$(cat "${MCLOUD}/configuration/mdm/mqtt.conf")"
+check_not_contains "the broker of Headwind MDM is not published" "mcloud-mdm-hmdm" "$(cat "${MCLOUD}/configuration/mdm/mqtt.conf")"
 check "the MQTT proxy allows the valid addresses only" "    allow 203.0.113.10;
     allow 198.51.100.0/24;
     allow 2001:db8::/32;
@@ -175,6 +184,10 @@ setting MDM_ENFORCE_NODE_BINDING true
 set_line "${MCLOUD}/variables.env" "STF_TOKEN=stf-token-123"
 check_not_contains "MDM_ENFORCE_NODE_BINDING=true with STF_TOKEN is no problem" "MDM_ENFORCE_NODE_BINDING" "$(zbr "" start)"
 setting MDM_ENFORCE_NODE_BINDING false
+setting MDM_ANDROID_SHARED_SECRET_ALLOWED maybe
+check_contains "an invalid MDM_ANDROID_SHARED_SECRET_ALLOWED is reported" \
+  "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is 'maybe', not true or false: mcloud-mdm does not start" "$(zbr "" start)"
+setting MDM_ANDROID_SHARED_SECRET_ALLOWED true
 check "STF_TOKEN of variables.env goes to mcloud-mdm" "http://stf-api:3000|stf-token-123" "$(value mdm.env MDM_STF_URL)|$(value mdm.env MDM_STF_TOKEN)"
 check "the token of STF goes to mcloud-mdm only" "configuration/mdm/env/mcloud-mdm.env" \
   "$(cd "$MCLOUD" && grep -l stf-token-123 configuration/mdm/env/*.env)"
@@ -189,6 +202,18 @@ output="$(zbr "" start)"
 check "the enrollment token is kept" "$token" "$(value mdm.env MDM_ENROLL_TOKEN)"
 check "the admin token is kept" "$admin_token" "$(value mdm.env MDM_ADMIN_TOKEN)"
 check "the admin password of the MQTT broker is kept" "$mqtt_admin_password" "$(value mdm.env HMDM_MQTT_ADMIN_PASSWORD)"
+check "the key of the secrets of the Android agents is kept" "$device_key" "$(value mdm.env MDM_ANDROID_DEVICE_KEY)"
+grep -v '^MDM_ANDROID_DEVICE_KEY=' "${MCLOUD}/mdm.env" > "${WORK}/mdm.env.old" && cp "${WORK}/mdm.env.old" "${MCLOUD}/mdm.env"
+echo "MDM_ANDROID_DEVICE_KEY_PREVIOUS=${device_key}" >> "${MCLOUD}/mdm.env"
+zbr "" start > /dev/null
+new_key="$(value mdm.env MDM_ANDROID_DEVICE_KEY)"
+check "the mdm.env of an earlier MCloud gets a key of the secrets of the Android agents, the others are kept" "64:${token}" \
+  "${#new_key}:$(value mdm.env MDM_ENROLL_TOKEN)"
+check "a previous key of a rotation is kept and goes to mcloud-mdm" "${device_key}:${device_key}" \
+  "$(value mdm.env MDM_ANDROID_DEVICE_KEY_PREVIOUS):$(value configuration/mdm/env/mcloud-mdm.env MDM_ANDROID_DEVICE_KEY_PREVIOUS)"
+grep -v '^MDM_ANDROID_DEVICE_KEY' "${MCLOUD}/mdm.env" > "${WORK}/mdm.env.old" && cp "${WORK}/mdm.env.old" "${MCLOUD}/mdm.env"
+echo "MDM_ANDROID_DEVICE_KEY=${device_key}" >> "${MCLOUD}/mdm.env"
+zbr "" start > /dev/null
 grep -v '^HMDM_MQTT_ADMIN_PASSWORD=' "${MCLOUD}/mdm.env" > "${WORK}/mdm.env.old" && cp "${WORK}/mdm.env.old" "${MCLOUD}/mdm.env"
 zbr "" start > /dev/null
 check "the mdm.env of an earlier MCloud gets an admin password of the MQTT broker, the other secrets are kept" "32:${token}" \
