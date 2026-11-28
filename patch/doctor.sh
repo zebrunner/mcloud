@@ -621,11 +621,57 @@ doctor_wireguard() {
   done <<< "$nodes"
 }
 
-# doctor_mdm: the binding of the MDM calls of the nodes to their own devices (MDM_ENFORCE_NODE_BINDING): its STF
-# token, the header of the locations of stf-proxy, and what mcloud-mdm logged since its start
+# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents
 doctor_mdm() {
-  local logs
   ui_section "MDM" "" "README.md#mdm"
+  doctor_mdm_binding
+  doctor_mdm_android
+}
+
+# doctor_mdm_android: the secrets of the Android agents (README.md#mdm): mcloud-mdm -android-agents of the running
+# service counts the agents by the secret they used last and lists the ones to enroll again
+doctor_mdm_android() {
+  local allowed out first rest shared
+  allowed="$(doctor_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED)"
+  case "$allowed" in
+  "" | true | false) ;;
+  *)
+    doctor_fail "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is '${allowed}', not true or false: mcloud-mdm does not start." \
+      "set it to true or false, then ./zebrunner.sh restart"
+    return 0
+    ;;
+  esac
+  if ! out="$(docker exec mcloud-mdm /opt/zebrunner/mcloud-mdm -android-agents 2>&1)"; then
+    if grep -q 'flag provided but not defined' <<< "$out"; then
+      doctor_fail "mcloud-mdm of TAG_MDM has no gateway of the Android agents: stf-proxy sends /hmdm and MQTT there, the agents reach no server." \
+        "update TAG_MDM, then ./zebrunner.sh restart"
+    else
+      doctor_warn "The secrets of the Android agents are not read: $(head -n 1 <<< "$out")" "docker logs mcloud-mdm"
+    fi
+    return 0
+  fi
+  first="$(head -n 1 <<< "$out")"
+  rest="$(tail -n +2 <<< "$out" | cut -d ' ' -f 1-2 | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+  shared="$(sed -nE 's/.* ([0-9]+) shared secret.*/\1/p' <<< "$first")"
+  if grep -q 'no MDM_ANDROID_DEVICE_KEY' <<< "$first"; then
+    doctor_warn "${first}: every Android agent has the shared secret of Headwind MDM." "./zebrunner.sh start writes MDM_ANDROID_DEVICE_KEY into mdm.env"
+  elif [[ -n "$rest" && "$allowed" == "false" && "${shared:-0}" -gt 0 ]]; then
+    doctor_fail "${first}; MDM_ANDROID_SHARED_SECRET_ALLOWED=false cuts off: ${rest}" \
+      "./zebrunner.sh mdm enroll <devices> of mcloud-agent on their nodes (the agent 6.40.2-mcloud+)"
+  elif [[ -n "$rest" ]]; then
+    doctor_warn "${first}; to enroll again: ${rest}" "./zebrunner.sh mdm enroll <devices> of mcloud-agent on their nodes (the agent 6.40.2-mcloud+)"
+  else
+    doctor_ok "$first"
+    if [[ "$allowed" != "false" ]]; then
+      ui_info "Every Android agent has the secret of its device: MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env refuses the shared secret (README.md#mdm)."
+    fi
+  fi
+}
+
+# doctor_mdm_binding: the binding of the MDM calls of the nodes to their own devices (MDM_ENFORCE_NODE_BINDING): its
+# STF token, the header of the locations of stf-proxy, and what mcloud-mdm logged since its start
+doctor_mdm_binding() {
+  local logs
   case "$(doctor_value .env MDM_ENFORCE_NODE_BINDING)" in
   "" | false)
     ui_info "MDM_ENFORCE_NODE_BINDING is off: every node acts on the MDM of every device (README.md#mdm)."

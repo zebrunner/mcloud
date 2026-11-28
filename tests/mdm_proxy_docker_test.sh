@@ -127,7 +127,7 @@ printf '%s\n' 'events {}' 'http {' \
   '  server { listen 9004; location / { default_type text/plain;' \
   '    if ($arg_echo = forwarded) { return 200 "nanohub xfp=[$http_x_forwarded_proto] xff=[$http_x_forwarded_for] xri=[$http_x_real_ip]\n"; }' \
   '    return 200 "nanohub $request_method $request_uri\n"; } }' \
-  '}' > "${FAKE}/nginx.conf"
+  '}' 'stream { server { listen 1883; return "mqtt of mcloud-mdm\n"; } }' > "${FAKE}/nginx.conf"
 # Headwind MDM: its HTTP and its MQTT
 # shellcheck disable=SC2016
 printf '%s\n' 'events {}' \
@@ -199,11 +199,14 @@ run_check "stf-proxy without trusted proxies again" docker exec mdm-proxy-test n
 sleep 1
 
 section "Headwind MDM"
-check "the configuration of an agent, the prefix stripped" "hmdm POST /rest/public/sync/configuration/s1" \
+# the gateway of mcloud-mdm gets the URI as the agent sent and signed it (the prefix too)
+check "the configuration of an agent goes to the gateway of mcloud-mdm" "mdm POST /hmdm/rest/public/sync/configuration/s1 authorization=[]" \
   "$(body /hmdm/rest/public/sync/configuration/s1 -X POST)"
-check "the device info" "hmdm POST /rest/public/sync/info" "$(body /hmdm/rest/public/sync/info -X POST)"
-check "the log of an agent" "hmdm POST /rest/plugins/devicelog/log/list/s1" "$(body /hmdm/rest/plugins/devicelog/log/list/s1 -X POST)"
-check "a file of a configuration" "hmdm GET /files/agent.apk" "$(body /hmdm/files/agent.apk)"
+check "the device info" "mdm POST /hmdm/rest/public/sync/info authorization=[]" "$(body /hmdm/rest/public/sync/info -X POST)"
+check "the log of an agent" "mdm POST /hmdm/rest/plugins/devicelog/log/list/s1 authorization=[]" \
+  "$(body /hmdm/rest/plugins/devicelog/log/list/s1 -X POST)"
+check "a file of a configuration, the URI as sent" "mdm GET /hmdm/files/agent%20x.apk?v=1 authorization=[]" \
+  "$(body '/hmdm/files/agent%20x.apk?v=1')"
 for path in /hmdm/ /hmdm/rest/public/jwt/login /hmdm/rest/private/devices/search /hmdm/files/a/b /hmdm/rest/public/sync/x/y; do
   check "${path} is not published" "404" "$(http_code "$path")"
 done
@@ -219,7 +222,7 @@ check "an admin of STF gets the UI, with the host of the browser" "admin /api/st
 check "/mcloud/mdm goes to /mcloud/mdm/" "302" "$(http_code /mcloud/mdm)"
 
 section "MQTT over TLS"
-check "the MQTT proxy relays to Headwind MDM over TLS" "mqtt of hmdm" "$(mqtt)"
+check "MQTT over TLS goes to the MQTT proxy of mcloud-mdm, not to the broker of Headwind MDM" "mqtt of mcloud-mdm" "$(mqtt)"
 
 section "the addresses of the sites"
 write_mdm_of "203.0.113.10" false
