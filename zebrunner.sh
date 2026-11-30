@@ -716,13 +716,9 @@ nodes() {
       api_error "The revocation of the node ${2}"
       return 1
     fi
-    ui_ok "The node ${2} is revoked: its token and its key are refused, its devices are not bound to it any more."
-    # the open ZeroMQ sessions of the node end with its triproxy connections, a new one is refused
-    if ! ui_spin "The restart of stf-triproxy-app and stf-triproxy-dev" docker restart stf-triproxy-app stf-triproxy-dev; then
-      ui_callout error "stf-triproxy-app and stf-triproxy-dev did not restart: the open ZeroMQ sessions of ${2} go on until ./zebrunner.sh restart."
-      return 1
-    fi
-    ui_ok "The triproxies restarted: the open ZeroMQ sessions of ${2} ended. A new invite enrolls the node again."
+    # the triproxy of the devices ends the open ZeroMQ sessions of a revoked key itself within 5 seconds (it ends and
+    # docker starts it again, ZEBRUNNER.md#zeromq of STF): mcloud restarts no triproxy
+    ui_ok "The node ${2} is revoked: its token and its key are refused, its devices are not bound to it any more; the triproxies end its open ZeroMQ sessions within 5 seconds. A new invite enrolls the node again."
     ;;
   delete)
     if [[ $# -ne 2 ]] || ! valid_label "$2"; then

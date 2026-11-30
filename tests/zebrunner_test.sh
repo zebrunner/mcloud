@@ -1348,14 +1348,13 @@ check "a revocation" "0" "$?"
 check "the revocation is posted to the STF API" \
   "-sS|-k|--max-time|30|-X|POST|-H|Accept: application/json|-w|\\n%{http_code}|-K|-|-H|Content-Type: application/json|\
 --data-binary|{}|https://127.0.0.1:443/api/v1/nodes/lab-1/revoke" "$(calls curl)"
-check "the revocation restarts the triproxies: the open ZeroMQ sessions end" "restart|stf-triproxy-app|stf-triproxy-dev" \
-  "$(calls docker)"
+check "the revocation restarts no triproxy: STF ends the open ZeroMQ sessions of the key" "" "$(calls docker)"
 check_contains "the revocation is reported" "The node lab-1 is revoked" "$output"
+check_contains "the end of the open sessions is reported" "the triproxies end its open ZeroMQ sessions within 5 seconds" "$output"
 api 404 '{"success":false}'
 reset_calls
 output="$(zbr "" nodes revoke lab-9)"
 check "the revocation of an unknown node fails" "1" "$?"
-check "no restart without a revocation" "" "$(calls docker)"
 no_curl "the revocation without a label" nodes revoke
 no_curl "the revocation of an invalid label" nodes revoke ../x
 api 204 ""
