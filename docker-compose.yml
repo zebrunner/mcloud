@@ -147,6 +147,8 @@ services:
       - ADB_RELAY=${ADB_RELAY:-false}
       - ADB_RELAY_PORTS=${ADB_RELAY_PORTS:-}
       - ADB_RELAY_SYNC_SECONDS=${ADB_RELAY_SYNC_SECONDS:-300}
+      # the address of the client to the node in a PROXY protocol header (the allowlist of the remote debug of the node)
+      - ADB_RELAY_PROXY_PROTOCOL=${ADB_RELAY_PROXY_PROTOCOL:-true}
       - STF_URL=${STF_URL}
       - STF_PORT=${STF_PORT}
       # the other ports of MCloud on the server, never relayed
@@ -504,10 +506,13 @@ services:
       - HMDM_PUBLIC_URL=${STF_URL}/hmdm
       - ADMIN_EMAIL=admin@mcloud-mdm.local
       - HMDM_VARIANT=os
+      # the entrypoint checks the downloads of the image (the web application, the APKs of CLIENT_VERSION) with their
+      # SHA-256 of configuration/mdm/hmdm.sha256: a new version needs its sums there
       - HMDM_URL=https://h-mdm.com/files/hmdm-5.41.1-os.war
       - CLIENT_VERSION=6.40
     volumes:
       - ./configuration/mdm/hmdm-entrypoint.sh:/hmdm-entrypoint.sh:ro
+      - ./configuration/mdm/hmdm.sha256:/hmdm.sha256:ro
       - "mcloud-mdm-hmdm-work:/usr/local/tomcat/work"
       - "mcloud-mdm-hmdm-config:/usr/local/tomcat/conf/Catalina/localhost"
     # the web application of HMDM_URL: the internet of mdm
