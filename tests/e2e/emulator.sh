@@ -25,7 +25,8 @@ socat "TCP-LISTEN:${RELAY_PORT},bind=0.0.0.0,reuseaddr,fork" "TCP:127.0.0.1:$(($
 relay=$!
 
 host_ip="${E2E_HOST_IP:-$(hostname -I | awk '{print $1}')}"
-E2E_ADB_ADDRESS="${host_ip}:${RELAY_PORT}" bash "${REPO}/tests/e2e/farm_test.sh"
+# the input of the script of android-emulator-runner never ends: a question of a command would wait for it forever
+E2E_ADB_ADDRESS="${host_ip}:${RELAY_PORT}" bash "${REPO}/tests/e2e/farm_test.sh" < /dev/null
 status=$?
 
 adb -s "$SERIAL" logcat -d -v time > "${LOGS}/logcat.txt" 2>&1
