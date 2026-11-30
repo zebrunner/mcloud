@@ -282,7 +282,32 @@ shutdown() {
     fi
   fi
 
-  docker compose --profile adb-relay --profile mdm --profile wireguard down -v
+  # the MDM (its volumes and mdm.env) is removed on its own confirmation only, also in Zebrunner CE: without it the
+  # enrolled devices are lost (#340, README.md#mdm)
+  local remove_mdm=1
+  if [[ -f "$MDM_ENV" || -n "$(mdm_state_volumes)" ]]; then
+    remove_mdm=""
+    if [[ "$MDM_SHUTDOWN_CONFIRMED" == "1" ]]; then
+      remove_mdm=1
+    elif [[ "$SHUTDOWN_CONFIRMED" -ne 1 ]]; then
+      echo_warning "The MDM of this folder has its volumes (the SCEP CA, its databases) and ${MDM_ENV} (the secrets of the Android agents): without them every iOS device enrolls again and an Android device with the agent as its device owner can only be reset to factory settings. Keep a copy of ${MDM_ENV} and of the archives of ./zebrunner.sh backup out of this folder first."
+      if confirm "" "Remove the MDM too?" "n"; then
+        remove_mdm=1
+      fi
+    fi
+  fi
+
+  docker compose --profile adb-relay --profile mdm --profile wireguard down
+  # the volumes of the project, the ones of the MDM with remove_mdm only
+  local project
+  local volume
+  project="$(compose_project)"
+  for volume in $(docker volume ls -q --filter "label=com.docker.compose.project=${project}" 2> /dev/null); do
+    if [[ -z "$remove_mdm" && "${volume#"${project}_"}" == mcloud-mdm-* ]]; then
+      continue
+    fi
+    docker volume rm "$volume" > /dev/null
+  done
 
   rm -f backup/settings.env
   rm -f .env
@@ -292,8 +317,14 @@ shutdown() {
   rm -f "$WG_KEY_FILE" "$WG_TOKEN_FILE" "$WG_STF_API_ENV"
   rm -f grid.env configuration/stf-proxy/grid-auth.conf "$TRUSTED_PROXIES_CONF"
   # the secrets of the MDM go with its volumes; the agent APK of configuration/mdm/android is kept
-  rm -f "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}"/*.conf "$MDM_MQTT_CONF"
+  rm -f "${MDM_PROXY_DIR}"/*.conf "$MDM_MQTT_CONF"
   rm -rf "$MDM_ENV_DIR"
+  if [[ -n "$remove_mdm" ]]; then
+    # the archives of its volumes stay, as the one of the database: without mdm.env.bak restore takes none of them
+    rm -f "$MDM_ENV" "${MDM_ENV}.bak"
+  else
+    ui_callout note "The MDM is kept: the volumes ${project}_mcloud-mdm-*, ${MDM_ENV} and ${MDM_ENV}.bak; the next setup of this folder runs it with them. To remove it too: MDM_SHUTDOWN_CONFIRMED=1 ./zebrunner.sh shutdown before, or now docker volume rm the volumes ${project}_mcloud-mdm-* and rm ${MDM_ENV} ${MDM_ENV}.bak (README.md#mdm)."
+  fi
   # the copies of backup: the secrets of the settings (SECRET, the tokens, the keys of RethinkDB and of ZeroMQ)
   rm -f variables.env.bak .env.bak backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
     configuration/stf-proxy/nginx.conf.sha256.bak
@@ -513,11 +544,57 @@ backup() {
     # shellcheck disable=SC2086
     docker compose start $running
   fi
-  protect_files
   if [[ "$status" -ne 0 ]]; then
     ui_callout error "The database was not archived into backup/rethinkdb.tar.gz."
   fi
+  backup_mdm || status=1
+  protect_files
   return "$status"
+}
+
+# backup_mdm: the volumes of the MDM with its state (MDM_STATE_VOLUMES) into backup/mdm-<volume>.tar.gz, for the user
+# only; the services of the MDM are stopped for the copy (the databases write their files) and the ones that ran start
+# again. The archive of a volume that is gone is removed: restore would bring an old state back
+backup_mdm() {
+  local volumes
+  local volume
+  local running
+  local status=0
+  volumes="$(mdm_state_volumes)"
+  for volume in $MDM_STATE_VOLUMES; do
+    case " ${volumes} " in
+    *" ${volume} "*) ;;
+    *) rm -f "backup/mdm-${volume}.tar.gz" ;;
+    esac
+  done
+  if [[ -z "$volumes" ]]; then
+    return 0
+  fi
+  running="$(docker compose --profile mdm ps --services --status running 2> /dev/null | grep '^mcloud-mdm')"
+  if [[ -n "$running" ]]; then
+    # shellcheck disable=SC2086 # the services, one per line
+    docker compose --profile mdm stop $running
+  fi
+  for volume in $volumes; do
+    docker run --rm -v "$(compose_project)_${volume}:/data:ro" -v "$(pwd)"/backup:/var/backup "alpine:$(alpine_tag)" sh -c \
+      "tar -czf /var/backup/mdm-${volume}.tar.gz -C /data . && chown $(id -u):$(id -g) /var/backup/mdm-${volume}.tar.gz && chmod 600 /var/backup/mdm-${volume}.tar.gz" ||
+      status=1
+  done
+  if [[ -n "$running" ]]; then
+    # shellcheck disable=SC2086
+    docker compose --profile mdm start $running
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    ui_callout error "The volumes of the MDM were not all archived into backup/mdm-<volume>.tar.gz: keep the previous backup."
+  fi
+  return "$status"
+}
+
+# alpine_tag: the tag of the image of alpine (TAG_ALPINE of .env), it archives and extracts the volumes of the MDM
+alpine_tag() {
+  local tag
+  tag="$(sed -n 's/^TAG_ALPINE=//p' .env 2> /dev/null)"
+  echo "${tag:-$(sed -n 's/^TAG_ALPINE=//p' .env.original)}"
 }
 
 # rethinkdb_tag: the tag of the image of RethinkDB (TAG_RETHINKDB of .env), it archives and extracts the database
@@ -527,12 +604,42 @@ rethinkdb_tag() {
   echo "${tag:-$(sed -n 's/^TAG_RETHINKDB=//p' .env.original)}"
 }
 
-# restore: the settings and the database of the backup, the services are stopped
+# restore: the settings, the database and the volumes of the MDM of the backup, the services are stopped. The backup is
+# checked first: a missing file or an archive that cannot be read changes nothing
 restore() {
   if [[ -f .disabled ]]; then
     exit 0
   fi
   if ! check_other_deployment restore; then
+    return 1
+  fi
+
+  local file
+  local missing=""
+  local archives=()
+  for file in variables.env.bak .env.bak backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak backup/rethinkdb.tar.gz; do
+    if [[ ! -f "$file" ]]; then
+      missing="${missing:+${missing}, }${file}"
+    fi
+  done
+  if [[ -n "$missing" ]]; then
+    ui_callout error "The backup is not complete, ${missing} missing (./zebrunner.sh backup makes them): nothing is restored."
+    return 1
+  fi
+  for file in backup/mdm-*.tar.gz; do
+    if [[ -f "$file" ]]; then
+      archives+=("$file")
+    fi
+  done
+  for file in backup/rethinkdb.tar.gz "${archives[@]+"${archives[@]}"}"; do
+    if ! tar -tzf "$file" > /dev/null 2>&1; then
+      ui_callout error "${file} is not an archive that can be read: nothing is restored."
+      return 1
+    fi
+  done
+  # the databases of the MDM go with their secrets
+  if [[ "${#archives[@]}" -gt 0 && ! -f "${MDM_ENV}.bak" ]]; then
+    ui_callout error "The backup has the volumes of the MDM but no ${MDM_ENV}.bak (their secrets): nothing is restored. Put the ${MDM_ENV} of the backup there (the store of the secrets) and restore again."
     return 1
   fi
 
@@ -558,7 +665,30 @@ restore() {
   fi
 
   protect_files
-  docker run --rm --volumes-from rethinkdb -v "$(pwd)"/backup:/var/backup "rethinkdb:$(rethinkdb_tag)" bash -c "cd / && tar -xzvf /var/backup/rethinkdb.tar.gz"
+  if ! docker run --rm --volumes-from rethinkdb -v "$(pwd)"/backup:/var/backup "rethinkdb:$(rethinkdb_tag)" bash -c "cd / && tar -xzvf /var/backup/rethinkdb.tar.gz"; then
+    ui_callout error "The database was not extracted from backup/rethinkdb.tar.gz: the services stay stopped, the settings are the ones of the backup. Run ./zebrunner.sh restore again."
+    return 1
+  fi
+  local volume
+  for file in "${archives[@]+"${archives[@]}"}"; do
+    volume="${file#backup/mdm-}"
+    volume="${volume%.tar.gz}"
+    case " ${MDM_STATE_VOLUMES} " in
+    *" ${volume} "*) ;;
+    *) continue ;;
+    esac
+    # a volume docker compose takes as its own (its labels), its content replaced by the one of the archive
+    if ! mdm_volume_exists "$volume" && ! docker volume create --label "com.docker.compose.project=$(compose_project)" \
+      --label "com.docker.compose.volume=${volume}" "$(compose_project)_${volume}" > /dev/null; then
+      ui_callout error "The volume $(compose_project)_${volume} of the MDM was not created: the services stay stopped. Run ./zebrunner.sh restore again."
+      return 1
+    fi
+    if ! docker run --rm -v "$(compose_project)_${volume}:/data" -v "$(pwd)"/backup:/var/backup:ro "alpine:$(alpine_tag)" sh -c \
+      "find /data -mindepth 1 -delete && tar -xzf /var/backup/mdm-${volume}.tar.gz -C /data"; then
+      ui_callout error "The volume ${volume} of the MDM was not extracted from ${file}: the services stay stopped. Run ./zebrunner.sh restore again."
+      return 1
+    fi
+  done
   down
 }
 
@@ -1953,17 +2083,17 @@ command_help() {
   shutdown)
     ui_usage "./zebrunner.sh shutdown"
     echo
-    ui_paragraph "Removes the containers, the data and the settings with their backup copies (*.bak) after a confirmation; it cannot be undone. The certificate of configuration/stf-proxy/ssl and the archive backup/rethinkdb.tar.gz stay."
+    ui_paragraph "Removes the containers, the data and the settings with their backup copies (*.bak) after a confirmation; it cannot be undone. The certificate of configuration/stf-proxy/ssl and the archives of backup/ stay. The MDM (its volumes, mdm.env) only after a question of its own, the enrolled devices are lost without it; MDM_SHUTDOWN_CONFIRMED=1 removes it without the question, SHUTDOWN_CONFIRMED=1 keeps it."
     ;;
   backup)
     ui_usage "./zebrunner.sh backup"
     echo
-    ui_paragraph "Copies the settings to *.bak and the database to backup/rethinkdb.tar.gz. The database and the STF units are stopped for the copy (the UI and the devices are unavailable meanwhile) and started again."
+    ui_paragraph "Copies the settings to *.bak, the database to backup/rethinkdb.tar.gz and the volumes of the MDM to backup/mdm-<volume>.tar.gz. The database, the STF units and the MDM are stopped for the copy (the UI and the devices are unavailable meanwhile) and started again."
     ;;
   restore)
     ui_usage "./zebrunner.sh restore"
     echo
-    ui_paragraph "Stops the services, puts the settings of *.bak back and extracts backup/rethinkdb.tar.gz over the volume of the database, then removes the containers: ./zebrunner.sh start runs the services again."
+    ui_paragraph "Checks the backup, then stops the services, puts the settings of *.bak back, extracts backup/rethinkdb.tar.gz over the volume of the database and backup/mdm-<volume>.tar.gz into the volumes of the MDM, then removes the containers: ./zebrunner.sh start runs the services again. A backup that is not complete changes nothing."
     ;;
   version)
     ui_usage "./zebrunner.sh version"
