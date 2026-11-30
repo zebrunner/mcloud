@@ -191,7 +191,8 @@ run_check "MinIO answers" wait_for 60 s3 s3 ls
 run_check "the bucket of the artifacts" s3 s3 mb "s3://${BUCKET}"
 
 section "device host"
-run_check "mcloud-agent setup" bash "${AGENT}/zebrunner.sh" setup
+# no input: its questions (the autostart) take their defaults, also where the input of the run never ends
+run_check "mcloud-agent setup" bash "${AGENT}/zebrunner.sh" setup < /dev/null
 # the invite of the node at the address of the machine; the join string is a secret: not in the logs
 invite="$(bash "${MCLOUD}/zebrunner.sh" node-invite e2e "$HOST_IP" 30 2>&1)"
 check "node-invite" "0" "$?"

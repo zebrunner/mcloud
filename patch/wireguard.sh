@@ -23,6 +23,12 @@ wg_on() {
   [[ "$(env_setting NODES_WIREGUARD)" == "true" ]]
 }
 
+# wg_kernel: the kernel of this host has the wireguard module (Linux 5.6+, the docker host itself, not the VM of Docker
+# Desktop), which the service wireguard needs
+wg_kernel() {
+  [[ "$(uname -s)" == "Linux" ]] && { modinfo wireguard > /dev/null 2>&1 || [[ -d /sys/module/wireguard ]]; }
+}
+
 # wg_url_host: the host of STF_URL of .env, the public host of the server: the nodes enroll there over https and dial
 # the UDP port of the tunnel there
 wg_url_host() {
