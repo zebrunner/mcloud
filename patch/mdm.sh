@@ -12,6 +12,10 @@ MDM_SERVICES="mcloud-mdm mcloud-mdm-nanohub mcloud-mdm-mysql mcloud-mdm-hmdm mcl
 MDM_PROXY_DIR="configuration/stf-proxy/mdm"
 MDM_MQTT_CONF="configuration/mdm/mqtt.conf"
 MDM_AGENT_APK="configuration/mdm/android/mcloud-mdm-agent.apk"
+# the volumes of the MDM with its state (README.md#mdm), archived by backup into backup/mdm-<volume>.tar.gz: the SCEP CA and
+# the unlock tokens (mcloud-mdm-data), NanoHUB (mysql), Headwind MDM (postgres, its configuration); mcloud-mdm-ca (a copy
+# of the certificate of mcloud-mdm-data) and mcloud-mdm-hmdm-work (the checked downloads of Headwind MDM) are made again
+MDM_STATE_VOLUMES="mcloud-mdm-data mcloud-mdm-mysql mcloud-mdm-postgres mcloud-mdm-hmdm-config"
 
 # mdm_setting <name>: the value of a setting of .env
 mdm_setting() {
@@ -36,6 +40,23 @@ mdm_addresses() {
       echo_warning "'${address}' of MDM_SITE_ADDRESSES of .env is not an address (203.0.113.10 or 203.0.113.0/24): skipped." >&2
     fi
   done
+}
+
+# mdm_volume_exists <volume>: the docker volume of a volume of docker-compose.yml of this folder exists
+mdm_volume_exists() {
+  docker volume inspect "$(compose_project)_$1" > /dev/null 2>&1
+}
+
+# mdm_state_volumes: the volumes of MDM_STATE_VOLUMES of this folder that exist, separated by spaces
+mdm_state_volumes() {
+  local volume
+  local found=""
+  for volume in $MDM_STATE_VOLUMES; do
+    if mdm_volume_exists "$volume"; then
+      found="${found:+${found} }${volume}"
+    fi
+  done
+  echo "$found"
 }
 
 # mdm_check: succeeds when the MDM runs (MDM_ENABLED=true of .env with an https STF_URL); the problems are reported
@@ -125,6 +146,21 @@ write_mdm_env() {
   hmdm_mqtt_admin_password="$(mdm_secret HMDM_MQTT_ADMIN_PASSWORD)"
   device_key="$(mdm_secret MDM_ANDROID_DEVICE_KEY)"
   device_key_previous="$(mdm_secret MDM_ANDROID_DEVICE_KEY_PREVIOUS)"
+  # a secret a database of the MDM has already is never made again (#340): a new one would lock its service out, and a
+  # new shared secret the Android agents out (only a factory reset removes their device owner then); a missing mdm.env
+  # (another clone, a deleted file) is restored first. The secrets of a database that does not exist yet are new (the
+  # first start, the MDM of an earlier MCloud without Headwind MDM)
+  local missing=""
+  if [[ -z "$mysql_password" ]] && mdm_volume_exists mcloud-mdm-mysql; then
+    missing="MYSQL_PASSWORD (mcloud-mdm-mysql)"
+  fi
+  if [[ -z "$hmdm_password" || -z "$hmdm_secret" || -z "$hmdm_sql_password" ]] && mdm_volume_exists mcloud-mdm-postgres; then
+    missing="${missing:+${missing}, }HMDM_PASSWORD, HMDM_SHARED_SECRET and SQL_PASS (mcloud-mdm-postgres)"
+  fi
+  if [[ -n "$missing" ]]; then
+    ui_callout error "${MDM_ENV} has no ${missing}, but the volumes of the MDM of this folder have their databases: new secrets would lock the MDM out of its databases and the Android agents out of the MDM, only a factory reset removes their device owner then. Restore ${MDM_ENV} (${MDM_ENV}.bak of ./zebrunner.sh backup, or the copy of the store of the secrets) and start again. To start the MDM from scratch on purpose, every device enrolling again: ./zebrunner.sh down, then docker volume rm the volumes $(compose_project)_mcloud-mdm-* (README.md#mdm)."
+    return 1
+  fi
   : "${token:=$(random_string 48)}"
   : "${admin_token:=$(random_string 48)}"
   : "${api_key:=$(random_string 48)}"
