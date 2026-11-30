@@ -672,6 +672,14 @@ relay_setting ADB_RELAY_SYNC_SECONDS 0
 check_contains "an invalid ADB_RELAY_SYNC_SECONDS is reported" \
   "ADB_RELAY_SYNC_SECONDS of .env '0' is not a number of seconds: adb-relay reads the devices every 300 seconds." "$(zbr "" start)"
 relay_setting ADB_RELAY_SYNC_SECONDS 30
+relay_setting ADB_RELAY_PROXY_PROTOCOL false
+check_contains "ADB_RELAY_PROXY_PROTOCOL=false is reported" \
+  "ADB_RELAY_PROXY_PROTOCOL of .env is false: the nodes see adb-relay instead of the users" "$(zbr "" start)"
+relay_setting ADB_RELAY_PROXY_PROTOCOL maybe
+check_contains "an invalid ADB_RELAY_PROXY_PROTOCOL is reported" \
+  "ADB_RELAY_PROXY_PROTOCOL of .env 'maybe' is not true or false: adb-relay sends the PROXY protocol header." "$(zbr "" start)"
+relay_setting ADB_RELAY_PROXY_PROTOCOL true
+check_not_contains "no warning with ADB_RELAY_PROXY_PROTOCOL=true" "ADB_RELAY_PROXY_PROTOCOL" "$(zbr "" start)"
 replace "${MCLOUD}/variables.env" "STF_TOKEN=api-token" "STF_TOKEN="
 output="$(zbr "" start)"
 replace "${MCLOUD}/variables.env" "STF_TOKEN=" "STF_TOKEN=api-token"
@@ -694,6 +702,7 @@ if docker compose version > /dev/null 2>&1; then
   relay_setting ADB_RELAY_PORTS 7400-7799
   check "docker compose passes the settings of the auto mode to adb-relay" "ADB_RELAY: \"true\"
 ADB_RELAY_PORTS: 7400-7799
+ADB_RELAY_PROXY_PROTOCOL: \"true\"
 ADB_RELAY_SYNC_SECONDS: \"30\"" \
     "$(cd "$MCLOUD" && docker compose --profile adb-relay config 2> /dev/null |
       sed -n '/^  adb-relay:/,/^  [a-z]/p' | grep -E '^      ADB_RELAY' | sed 's/^ *//')"
