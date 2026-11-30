@@ -122,16 +122,18 @@ reload_nginx() {
   return 1
 }
 
-# servers_of <resolvers>: the servers of nginx of the relay lines of relay_devices (stdin), the resolvers (of
-# /etc/resolv.conf) for the nodes given by name
+# servers_of <resolvers> [<proxy protocol>]: the servers of nginx of the relay lines of relay_devices (stdin), the
+# resolvers (of /etc/resolv.conf) for the nodes given by name; with the proxy protocol `true` the node gets the address of
+# the client in a PROXY protocol header first (its allowlist checks it, ADB_RELAY_PROXY_PROTOCOL)
 servers_of() {
-  awk -v resolvers="$1" '
+  awk -v resolvers="$1" -v proxy_protocol="${2:-false}" '
     BEGIN { FS = "|" }
     $1 == "relay" {
       print "# " $4 " of " $5
       print "server {"
       print "  listen " $2 " so_keepalive=on;"
       if ($3 !~ /^[0-9.]+$/ && resolvers != "") print "  resolver " resolvers " valid=30s ipv6=off;"
+      if (proxy_protocol == "true") print "  proxy_protocol on;"
       print "  proxy_pass " $3 ":$server_port;"
       print "}"
     }
@@ -180,7 +182,7 @@ sync_devices() {
   # AUTO_CONF has the servers nginx runs: its devices keep their ports, the ports of other programs are not taken
   report="$(relay_devices "$relay_first" "$relay_last" "$reserved_ports" "$(ports_of other 2> /dev/null)" \
     "$(relayed_of <<< "$previous")" <<< "$devices")"
-  conf="$(servers_of "$resolvers" <<< "$report")"
+  conf="$(servers_of "$resolvers" "$proxy_protocol" <<< "$report")"
   if [[ "$conf" != "$previous" ]]; then
     printf '%s\n' "$conf" > "$AUTO_CONF"
     if ! nginx -t -q 2> /dev/null; then
@@ -248,13 +250,22 @@ main() {
   else
     log "ERROR" "ADB_RELAY_PORTS '${ADB_RELAY_PORTS}' is not <first>-<last> of the ports 1024-65535 (e.g. 7400-7999, the range opened in the firewall): no device of STF is relayed (README.md#remote-debug-through-the-adb-relay)."
   fi
+  # the address of the client for the allowlist of the remote debug of the node (STF_CONNECT_PROXY_FROM of the node): on
+  # unless it is false, a node that does not expect the header refuses the connection
+  proxy_protocol="true"
+  if [[ "${ADB_RELAY_PROXY_PROTOCOL:-true}" == "false" ]]; then
+    proxy_protocol="false"
+    log "WARN" "ADB_RELAY_PROXY_PROTOCOL is false: the nodes see the relay instead of the clients, their allowlist of the remote debug refuses the relayed connections unless it has the address of the relay (README.md#remote-debug-through-the-adb-relay)."
+  elif [[ "${ADB_RELAY_PROXY_PROTOCOL:-true}" != "true" ]]; then
+    log "WARN" "ADB_RELAY_PROXY_PROTOCOL '${ADB_RELAY_PROXY_PROTOCOL}' is neither true nor false: the relay sends the PROXY protocol header."
+  fi
   # stf-proxy on the published port of the host: the scheme of STF_URL is the one of stf-proxy (README.md#https)
   stf_api="${STF_URL%%://*}://127.0.0.1:${STF_PORT}"
   reserved_ports="$(reserved_of)"
   resolvers="$(awk '$1 == "nameserver" { printf "%s%s", sep, ($2 ~ /:/ ? "[" $2 "]" : $2); sep = " " }' /etc/resolv.conf)"
   last_error=""
   last_report="none"
-  log "INFO" "Relays the remote debug ports of the Android devices of the nodes of STF (${stf_api}) in ADB_RELAY_PORTS '${ADB_RELAY_PORTS:-any}', read every ${interval} seconds."
+  log "INFO" "Relays the remote debug ports of the Android devices of the nodes of STF (${stf_api}) in ADB_RELAY_PORTS '${ADB_RELAY_PORTS:-any}', read every ${interval} seconds, the PROXY protocol header to the nodes: ${proxy_protocol}."
 
   mkdir -p "$(dirname "$AUTO_CONF")"
   : > "$AUTO_CONF"

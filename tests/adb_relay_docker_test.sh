@@ -93,7 +93,11 @@ run_check "a node" docker run -d --name adb-relay-test-host --network adb-relay-
     while (my $client = $server->accept) {
       next if fork;
       $client->autoflush(1);
-      print $client "$port $_" while <$client>;
+      while (<$client>) {
+        # the PROXY protocol header of the relay goes to the log of the node
+        if (/^PROXY /) { print STDERR "$port $_"; next }
+        print $client "$port $_";
+      }
       exit;
     }
   }
@@ -141,6 +145,8 @@ check_contains "another device" "Relays the remote debug port 17411 of the devic
 check_contains "a loopback address of a node is skipped" "the address 127.0.0.1 of its node is not one to relay to" "$log"
 check_contains "a port out of ADB_RELAY_PORTS is skipped" "Skips the remote debug port 17600 of the device out" "$log"
 check "the remote debug port of a device" "17401 hi" "$(talk 17401 hi)"
+check_contains "the node gets the address of the client in a PROXY protocol header" "17401 PROXY TCP4 127.0.0.1 " \
+  "$(docker logs adb-relay-test-host 2>&1)"
 check "the remote debug port of another device" "17411 hi" "$(talk 17411 hi)"
 check_contains "an absent device is relayed too" "Relays the remote debug port 17431 of the device absent of the node lab-1 to ${host}:17431." "$log"
 check_not_contains "the port of the absent device reaches no device" "17431 hi" "$(talk 17431 hi)"
