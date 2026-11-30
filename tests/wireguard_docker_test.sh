@@ -83,6 +83,18 @@ log_has() {
   docker logs wireguard 2>&1 | grep -qF "$1"
 }
 
+# log_count <text>: the lines of the log of wireguard with the text
+log_count() {
+  docker logs wireguard 2>&1 | grep -cF "$1"
+}
+
+# log_grows <text> <count>: the log of wireguard has more lines with the text than the count (an earlier line of the
+# same text is no new event)
+# shellcheck disable=SC2329 # called through wait_for
+log_grows() {
+  [[ "$(log_count "$1")" -gt "$2" ]]
+}
+
 # peers: the peers of the interface of the server, `<key> <allowed ips>` per line, sorted
 peers() {
   docker exec wireguard wg show mcloud allowed-ips | tr '\t' ' ' | sort
@@ -346,11 +358,16 @@ check "the revoked node does not reach the server any more" "1" "$(
 )"
 
 section "errors of the STF API"
+refused="The STF API http://127.0.0.1:18083 failed, the tunnel keeps its peers"
+again="The STF API http://127.0.0.1:18083 answers with the nodes again."
+# the log may have both from before (the start of wireguard): the new lines count
+refused_before="$(log_count "$refused")"
+again_before="$(log_count "$again")"
 echo wrong > "${MCLOUD}/configuration/wireguard/stf-token"
-run_check "a refused token is logged" wait_for 30 log_has "The STF API http://127.0.0.1:18083 failed, the tunnel keeps its peers"
+run_check "a refused token is logged" wait_for 30 log_grows "$refused" "$refused_before"
 check "the tunnel keeps its peers" "${other_public} 10.239.0.4/32" "$(peers)"
 echo test-token > "${MCLOUD}/configuration/wireguard/stf-token"
-run_check "a new token is read on the next sync" wait_for 30 log_has "The STF API http://127.0.0.1:18083 answers with the nodes again."
+run_check "a new token is read on the next sync" wait_for 30 log_grows "$again" "$again_before"
 
 section "wireguard.sh in the image"
 run_check "the tests of wireguard.sh with the bash and the busybox awk of alpine" \
