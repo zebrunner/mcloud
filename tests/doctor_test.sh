@@ -13,7 +13,8 @@ copy_repo "$MCLOUD"
 # the stubs read their answers from ${STUB_DIR}: docker-down (no daemon), compose-version, disk (percent),
 # no-network, project-dir (the folder of the compose project), services (config --services), ps (compose ps lines),
 # restarts (the restart count of every container), handshakes (docker exec: wg show of the service wireguard),
-# mdm-logs and mdm-logs-recent (docker logs of mcloud-mdm, with --since); ip:
+# mdm-logs and mdm-logs-recent (docker logs of mcloud-mdm, with --since), mdm-agents and mdm-agents.status (docker
+# exec mcloud-mdm -android-agents; none: an mcloud-mdm without the flag); ip:
 # ip-wireguard (the interface of the tunnel); curl: user.json and user.status (GET /api/v1/user), nodes.json and
 # nodes.status, devices.json, grid.status (the grid on 4446), url.status (STF_URL), closed-ports (one per line: a port
 # closed on every address or <address>:<port>)
@@ -34,6 +35,14 @@ if [[ "$1" == compose ]]; then
   [[ "$*" == *" ps -a "* ]] && cat "${STUB_DIR}/ps"
 fi
 [[ "$1 $2" == "exec wireguard" ]] && cat "${STUB_DIR}/handshakes" 2> /dev/null
+if [[ "$1 $2" == "exec mcloud-mdm" ]]; then
+  if [[ ! -f "${STUB_DIR}/mdm-agents" ]]; then
+    echo "flag provided but not defined: -android-agents"
+    exit 2
+  fi
+  cat "${STUB_DIR}/mdm-agents"
+  exit "$(cat "${STUB_DIR}/mdm-agents.status" 2> /dev/null || echo 0)"
+fi
 if [[ "$1" == logs ]]; then
   if [[ "$2" == --since ]]; then cat "${STUB_DIR}/mdm-logs-recent" 2> /dev/null; else cat "${STUB_DIR}/mdm-logs" 2> /dev/null; fi
 fi
@@ -84,7 +93,8 @@ TOKEN="$(printf 'a%.0s' $(seq 64))"
 healthy() {
   local secret public
   rm -f "${WORK}"/docker-down "${WORK}"/no-network "${WORK}"/project-dir "${WORK}"/restarts "${WORK}"/closed-ports \
-    "${WORK}"/mdm-logs "${WORK}"/mdm-logs-recent "${MCLOUD}/configuration/stf-proxy/mdm/server-mdm.conf"
+    "${WORK}"/mdm-logs "${WORK}"/mdm-logs-recent "${WORK}"/mdm-agents "${WORK}"/mdm-agents.status \
+    "${MCLOUD}/configuration/stf-proxy/mdm/server-mdm.conf"
   echo 2.29.7 > "${WORK}/compose-version"
   echo 40 > "${WORK}/disk"
   echo "$SERVICES" | tr ' ' '\n' > "${WORK}/services"
@@ -447,7 +457,43 @@ zbr doctor
 check_contains "the binding on" "MDM_ENFORCE_NODE_BINDING: the nodes act on the MDM of their own devices only" "$OUT"
 check_contains "the logs of mcloud-mdm are read" "logs|--since|1h|mcloud-mdm" "$(calls docker)"
 check "doctor with the binding changes nothing" "" \
-  "$(calls docker | grep -vE '^(version|compose|info|network\|inspect|ps|inspect|logs)\|')"
+  "$(calls docker | grep -vE '^(version|compose|info|network\|inspect|ps|inspect|logs)\||^exec\|mcloud-mdm\|/opt/zebrunner/mcloud-mdm\|-android-agents$')"
+reset_calls
+
+section "the secrets of the Android agents"
+healthy
+set_value .env MDM_ENABLED true
+zbr doctor
+check_contains "an mcloud-mdm without the gateway fails" "mcloud-mdm of TAG_MDM has no gateway of the Android agents" "$OUT"
+check "the summary is read in mcloud-mdm" "exec|mcloud-mdm|/opt/zebrunner/mcloud-mdm|-android-agents" "$(calls docker | grep '^exec|mcloud-mdm')"
+printf '%s\n' 'android agents: 0 device secret, 0 previous device key, 2 shared secret, 0 not seen (no MDM_ANDROID_DEVICE_KEY, the shared secret allowed)' \
+  'SER1 shared agent=6.40.1-mcloud seen=2026-11-28T10:00:00Z' 'SER2 shared agent=6.40.1-mcloud seen=' > "${WORK}/mdm-agents"
+zbr doctor
+check_contains "no device key is a warning" "every Android agent has the shared secret of Headwind MDM" "$OUT"
+printf '%s\n' 'android agents: 3 device secret, 0 previous device key, 1 shared secret, 1 not seen (MDM_ANDROID_DEVICE_KEY set, the shared secret allowed)' \
+  'SER1 shared agent=6.40.1-mcloud seen=2026-11-28T10:00:00Z' 'SER2 unknown agent=6.40.2-mcloud seen=' > "${WORK}/mdm-agents"
+zbr doctor
+check_contains "the agents to enroll again are listed" "to enroll again: SER1 shared, SER2 unknown" "$OUT"
+set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED false
+zbr doctor
+check_contains "the shared secret refused with agents on it fails" "MDM_ANDROID_SHARED_SECRET_ALLOWED=false cuts off: SER1 shared, SER2 unknown" "$OUT"
+check "a failure" "1" "$STATUS"
+echo 'android agents: 4 device secret, 0 previous device key, 0 shared secret, 0 not seen (MDM_ANDROID_DEVICE_KEY set, the shared secret refused)' > "${WORK}/mdm-agents"
+zbr doctor
+check_contains "every agent with its own secret" "android agents: 4 device secret" "$OUT"
+check_not_contains "nothing to switch off" "refuses the shared secret" "$OUT"
+set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED true
+zbr doctor
+check_contains "the hint to refuse the shared secret" "MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env refuses the shared secret" "$OUT"
+echo "android agents: mcloud-mdm does not answer: connection refused" > "${WORK}/mdm-agents"
+echo 1 > "${WORK}/mdm-agents.status"
+zbr doctor
+check_contains "an mcloud-mdm that does not answer" "The secrets of the Android agents are not read: android agents: mcloud-mdm does not answer" "$OUT"
+set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED maybe
+zbr doctor
+check_contains "an invalid value fails" "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is 'maybe', not true or false" "$OUT"
+set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED true
+set_value .env MDM_ENABLED false
 reset_calls
 
 section "the WireGuard tunnel"

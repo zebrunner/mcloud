@@ -90,6 +90,12 @@ mdm_check() {
     echo_warning "MDM_ENFORCE_NODE_BINDING of .env is '$(mdm_setting MDM_ENFORCE_NODE_BINDING)', not true or false: mcloud-mdm does not start (README.md#mdm)."
     ;;
   esac
+  case "$(mdm_setting MDM_ANDROID_SHARED_SECRET_ALLOWED)" in
+  "" | true | false) ;;
+  *)
+    echo_warning "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is '$(mdm_setting MDM_ANDROID_SHARED_SECRET_ALLOWED)', not true or false: mcloud-mdm does not start (README.md#mdm)."
+    ;;
+  esac
   if [[ ! -f "$MDM_AGENT_APK" ]]; then
     echo_warning "${MDM_AGENT_APK} is missing: no Android device is enrolled. Put the agent there (make agent of zebrunner/mcloud-mdm, README.md#mdm)."
   fi
@@ -107,6 +113,8 @@ write_mdm_env() {
   local hmdm_secret
   local hmdm_sql_password
   local hmdm_mqtt_admin_password
+  local device_key
+  local device_key_previous
   token="$(mdm_secret MDM_ENROLL_TOKEN)"
   admin_token="$(mdm_secret MDM_ADMIN_TOKEN)"
   api_key="$(mdm_secret NANOHUB_API_KEY)"
@@ -115,6 +123,8 @@ write_mdm_env() {
   hmdm_secret="$(mdm_secret HMDM_SHARED_SECRET)"
   hmdm_sql_password="$(mdm_secret SQL_PASS)"
   hmdm_mqtt_admin_password="$(mdm_secret HMDM_MQTT_ADMIN_PASSWORD)"
+  device_key="$(mdm_secret MDM_ANDROID_DEVICE_KEY)"
+  device_key_previous="$(mdm_secret MDM_ANDROID_DEVICE_KEY_PREVIOUS)"
   : "${token:=$(random_string 48)}"
   : "${admin_token:=$(random_string 48)}"
   : "${api_key:=$(random_string 48)}"
@@ -123,6 +133,7 @@ write_mdm_env() {
   : "${hmdm_secret:=$(random_string 32)}"
   : "${hmdm_sql_password:=$(random_string 32)}"
   : "${hmdm_mqtt_admin_password:=$(random_string 32)}"
+  : "${device_key:=$(random_string 64)}"
   # the access token of STF (STF_TOKEN of variables.env, the one of the grid): the names, nodes and users of the devices
   # in the admin UI; read again at every start
   local stf_token
@@ -130,8 +141,8 @@ write_mdm_env() {
   stf_token="${stf_token//[\'\"]/}"
   if ! (umask 077 && {
     echo "# written by ./zebrunner.sh setup and start (README.md#mdm): the secrets of the MDM services, kept from setup to"
-    echo "# setup; keep a copy in the store of the secrets: without HMDM_SHARED_SECRET and the server only a factory reset"
-    echo "# removes the device owner of the Android agents"
+    echo "# setup; keep a copy in the store of the secrets: without MDM_ANDROID_DEVICE_KEY, HMDM_SHARED_SECRET and the server"
+    echo "# only a factory reset removes the device owner of the Android agents"
     echo "# mcloud-mdm: the enrollment token of the nodes (stf-proxy sends it), the API key of NanoHUB"
     echo "MDM_ENROLL_TOKEN=${token}"
     echo "NANOHUB_API_KEY=${api_key}"
@@ -148,6 +159,12 @@ write_mdm_env() {
     echo "SHARED_SECRET=${hmdm_secret}"
     echo "SQL_PASS=${hmdm_sql_password}"
     echo "POSTGRES_PASSWORD=${hmdm_sql_password}"
+    echo "# mcloud-mdm: the key of the secrets of the Android agents, one per device (a rotation: the old key as"
+    echo "# MDM_ANDROID_DEVICE_KEY_PREVIOUS until every agent is enrolled again, README.md#mdm)"
+    echo "MDM_ANDROID_DEVICE_KEY=${device_key}"
+    if [[ -n "$device_key_previous" ]]; then
+      echo "MDM_ANDROID_DEVICE_KEY_PREVIOUS=${device_key_previous}"
+    fi
     echo "# Headwind MDM: the admin of its MQTT broker (Headwind MDM publishes the pushes with it, no agent needs it)"
     echo "HMDM_MQTT_ADMIN_PASSWORD=${hmdm_mqtt_admin_password}"
     echo "PGPASSWORD=${hmdm_sql_password}"
@@ -166,7 +183,7 @@ write_mdm_env() {
 # mdm_service_secrets <service>: the names of the secrets of mdm.env a service reads, nothing else of mdm.env reaches it
 mdm_service_secrets() {
   case "$1" in
-  mcloud-mdm) echo "MDM_ENROLL_TOKEN NANOHUB_API_KEY MDM_ADMIN_TOKEN HMDM_PASSWORD HMDM_SHARED_SECRET MDM_STF_URL MDM_STF_TOKEN" ;;
+  mcloud-mdm) echo "MDM_ENROLL_TOKEN NANOHUB_API_KEY MDM_ADMIN_TOKEN HMDM_PASSWORD HMDM_SHARED_SECRET MDM_ANDROID_DEVICE_KEY MDM_ANDROID_DEVICE_KEY_PREVIOUS MDM_STF_URL MDM_STF_TOKEN" ;;
   mcloud-mdm-nanohub) echo "NANOHUB_API_KEY NANOHUB_STORAGE_DSN NANOHUB_WEBHOOK_URL" ;;
   mcloud-mdm-mysql) echo "MYSQL_PASSWORD" ;;
   mcloud-mdm-hmdm) echo "SQL_PASS SHARED_SECRET HMDM_MQTT_ADMIN_PASSWORD" ;;
@@ -313,19 +330,20 @@ mdm_locations() {
     '  proxy_set_header X-Real-IP $remote_addr;' \
     '}' \
     '' \
-    '# Android: the paths of the agents of Headwind MDM under /hmdm, the prefix stripped' \
+    '# Android: the paths of the agents of Headwind MDM under /hmdm, to the gateway of mcloud-mdm: it checks the secret of' \
+    '# the device of each agent and signs for Headwind MDM; the URI as the agent sent and signed it (no rewrite, no URI' \
+    '# in proxy_pass); long polling holds a request for a while' \
     'location ~ ^/hmdm/(rest/public/sync/(configuration/[^/]+|info)|rest/(notification/polling|notifications/device)/[^/]+|rest/plugins/(deviceinfo/deviceinfo/public|deviceinfo/deviceinfo-plugin-settings/device|devicelog/log/list|devicelog/log/rules)/[^/]+|files/[^/]+)$ {' \
     '  if ($mdm_device_site = 0) {' \
     '    return 403;' \
     '  }' \
-    '  # set before rewrite: break ends the directives of the rewrite module' \
-    '  set $upstream_hmdm mcloud-mdm-hmdm:8080;' \
-    '  rewrite ^/hmdm(/.*)$ $1 break;' \
     '  proxy_set_header Host $host;' \
     '  proxy_set_header X-Forwarded-Proto $forwarded_proto;' \
     '  proxy_set_header X-Forwarded-For $remote_addr;' \
     '  proxy_set_header X-Real-IP $remote_addr;' \
-    '  proxy_pass http://$upstream_hmdm;' \
+    '  proxy_read_timeout 120s;' \
+    '  set $upstream_agents mcloud-mdm:8080;' \
+    '  proxy_pass http://$upstream_agents;' \
     '}' \
     '# the other paths of Headwind MDM (its web panel, the API of the admins): a regex after the one above, a prefix' \
     '# location with ^~ would hide it' \
@@ -357,7 +375,8 @@ mdm_locations() {
 }
 
 # mdm_mqtt_conf <addresses>: the nginx of mcloud-mdm-mqtt: MQTT over TLS of the Android agents with the certificate of
-# stf-proxy, from the addresses only, to the MQTT of Headwind MDM
+# stf-proxy, from the addresses only, to the MQTT proxy of mcloud-mdm (it authenticates each agent with the secret of
+# its device, the broker of Headwind MDM stays inside)
 mdm_mqtt_conf() {
   local address
   echo "# written by ./zebrunner.sh setup and start (README.md#mdm): MQTT over TLS of the Android agents"
@@ -375,7 +394,7 @@ mdm_mqtt_conf() {
   echo "    resolver 127.0.0.11 valid=30s;"
   # the variable of nginx
   # shellcheck disable=SC2016
-  echo '    set $upstream_mqtt mcloud-mdm-hmdm:31000;'
+  echo '    set $upstream_mqtt mcloud-mdm:1883;'
   # shellcheck disable=SC2016
   echo '    proxy_pass $upstream_mqtt;'
   echo "  }"
