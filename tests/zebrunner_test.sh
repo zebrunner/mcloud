@@ -126,7 +126,7 @@ curve_keys() {
 # the answers of the interactive setup: protocol, host, port, confirmation, admin name, admin email, confirmation,
 # the sign-in of the previous setup, no start of the services
 answers() {
-  printf '%s\n' "$1" "$2" "$3" y "$4" "$5" y "" n
+  printf '%s\n' "$1" "$2" "$3" y "$4" "$5" y mock y n n
 }
 
 # certificate <directory> <host>: a self-signed certificate and its key as ssl.crt and ssl.key of the directory
@@ -514,7 +514,7 @@ check "the missing CURVE keys are made" "ok" "$(curve_keys)"
 
 section "setup questions"
 SSL="${MCLOUD}/configuration/stf-proxy/ssl"
-output="$(zbr "\n\n\nn\nhttps\n\n\ny\n\n\ny\n\nn\n" setup)"
+output="$(zbr "\n\n\nn\nhttps\n\n\ny\n\n\ny\nmock\ny\nn\nn\n" setup)"
 check "https without a certificate goes on" "0" "$?"
 check_contains "the missing certificate is reported" \
   "missing: configuration/stf-proxy/ssl/ssl.crt and configuration/stf-proxy/ssl/ssl.key. The setup goes on, but stf-proxy does not start without it" \
@@ -535,7 +535,7 @@ rm -f "${SSL}/ssl.key"
 check_contains "start names the missing key only" "missing: configuration/stf-proxy/ssl/ssl.key." "$(zbr "" start)"
 certificate "$SSL" mcloud.example.com
 cp "${SSL}/ssl.crt" "${WORK}/ssl.crt"
-output="$(zbr "\n\n\nn\nhttps\n\n\ny\n\n\ny\n\nn\n" setup)"
+output="$(zbr "\n\n\nn\nhttps\n\n\ny\n\n\ny\nmock\ny\nn\nn\n" setup)"
 check "a declined address is asked again" "https://mcloud.example.com:8082" "$(value .env STF_URL)"
 check_not_contains "a certificate is not reported" "missing:" "$output"
 check "the key of the certificate is readable for its owner only" "-rw-------" "$(mode configuration/stf-proxy/ssl/ssl.key)"
@@ -571,7 +571,7 @@ zbr "$(answers http "" "" "" "")" setup > /dev/null
 check "http needs no certificate" "http://mcloud.example.com:8082" "$(value .env STF_URL)"
 # invalid answers are asked again: a protocol, a host with a port and a host with the protocol, a port of letters and
 # one too big; the end of the input with an invalid value fails
-output="$(zbr "ftp\nhttp\nmcloud.example.com:80\nhttp://mcloud.example.com\nmcloud.example.com\nabc\n70000\n8080\ny\n\n\ny\n\nn\n" setup)"
+output="$(zbr "ftp\nhttp\nmcloud.example.com:80\nhttp://mcloud.example.com\nmcloud.example.com\nabc\n70000\n8080\ny\n\n\ny\nmock\ny\nn\nn\n" setup)"
 check "invalid answers are asked again" "http://mcloud.example.com:8080" "$(value .env STF_URL)"
 check_contains "an invalid protocol is explained" "Please answer http or https." "$output"
 check_contains "an invalid host is explained" "A host name or an IP address only" "$output"
@@ -707,7 +707,7 @@ section "sign-in"
 # the answers: the sign-in, its settings with a secret, a scope, a domain of the users, no start; the secret is literal
 # shellcheck disable=SC2016
 output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y oauth2 https://idp.example.com/authorize https://idp.example.com/token \
-  https://idp.example.com/userinfo mcloud-client "it's" 'a$b&c d' "" example.com n)" setup)"
+  https://idp.example.com/userinfo mcloud-client "it's" 'a$b&c d' "" example.com n n)" setup)"
 check "the OAuth2 sign-in" "auth-oauth2:auth/oauth/" "$(value .env AUTH_SYSTEM):$(value .env AUTH_URL)"
 check_contains "the callback URL is shown" "redirects to http://mcloud.example.com:8082/auth/oauth/callback" "$output"
 check_contains "a quote is asked again" "Quotes and backslashes are not supported." "$output"
@@ -718,7 +718,7 @@ check_not_contains "the client secret is not shown" 'a$b&c d' "$output"
 check "the scope of OpenID Connect by default" "'openid email'" "$(value variables.env OAUTH_SCOPE)"
 check "the domain of the users" "'example.com'" "$(value variables.env OAUTH_DOMAIN)"
 check "the callback URL" "'http://mcloud.example.com:8082/auth/oauth/callback'" "$(value variables.env OAUTH_CALLBACK_URL)"
-output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y "" "" "" "" "" "" "" "" n)" setup)"
+output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y "" "" "" "" "" "" "" "" n n)" setup)"
 check "the OAuth2 sign-in is the default of the next setup" "auth-oauth2" "$(value .env AUTH_SYSTEM)"
 check "the client secret is kept by the next setup" "'a\$b&c d'" "$(value variables.env OAUTH_CLIENT_SECRET)"
 check "the domain is kept by the next setup" "'example.com'" "$(value variables.env OAUTH_DOMAIN)"
@@ -726,7 +726,7 @@ check_not_contains "a domain of the users is no warning" "No email domain of the
 check "a profile without email_verified is refused by default" "false" \
   "$(value variables.env OAUTH_ALLOW_MISSING_EMAIL_VERIFIED)"
 sed -i.orig "s|^OAUTH_DOMAIN=.*|OAUTH_DOMAIN=''|" "${MCLOUD}/variables.env"
-output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y "" "" "" "" "" "" "" "" n)" setup)"
+output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y "" "" "" "" "" "" "" "" n n)" setup)"
 check_contains "an empty domain of the users is a warning" \
   "No email domain of the users: every account of the provider with a verified email signs in" "$output"
 sed -i.orig "s|^OAUTH_DOMAIN=.*|OAUTH_DOMAIN='example.com'|" "${MCLOUD}/variables.env"
@@ -737,12 +737,12 @@ if docker compose version > /dev/null 2>&1; then
 else
   skip_check "docker compose reads the quoted values" "requires docker compose"
 fi
-zbr "$(printf '%s\n' "" "" "" y "" "" y ldap ldap://ldap.example.com:389 "" "ou=people,dc=example,dc=com" "" n)" \
+zbr "$(printf '%s\n' "" "" "" y "" "" y ldap ldap://ldap.example.com:389 "" "ou=people,dc=example,dc=com" "" n n)" \
   setup > /dev/null
 check "the LDAP sign-in" "auth-ldap:auth/ldap/" "$(value .env AUTH_SYSTEM):$(value .env AUTH_URL)"
 check "the LDAP URL" "'ldap://ldap.example.com:389'" "$(value variables.env LDAP_URL)"
 check "the attribute of the user name by default" "'uid'" "$(value variables.env LDAP_SEARCH_FIELD)"
-output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y oracle mock n)" setup)"
+output="$(zbr "$(printf '%s\n' "" "" "" y "" "" y oracle mock y n n)" setup)"
 check_contains "an unknown sign-in is asked again" "Please answer mock, oauth2 or ldap." "$output"
 # the end of the input at a question without a valid answer ends the setup, it is not asked again forever
 if [[ -n "$TIMEOUT" ]]; then
@@ -772,6 +772,62 @@ else
   skip_check "the end of the input at a question without a valid answer" "requires timeout"
 fi
 check "the mock sign-in again" "auth-mock" "$(value .env AUTH_SYSTEM)"
+
+section "a public address"
+for file in .env variables.env backup/settings.env; do
+  cp "${MCLOUD}/${file}" "${WORK}/public.${file##*/}"
+done
+output="$(zbr "" start)"
+check_contains "start warns about the mock sign-in at a public address" \
+  "The mock sign-in is on at a public address: whoever has the password of the users signs in as any user" "$output"
+# a new setup at a public address: oauth2 is the default sign-in; no wireguard module (macOS): the tunnel is off by default
+rm -f "${MCLOUD}/variables.env" "${MCLOUD}/backup/settings.env"
+stub uname 'echo Darwin'
+output="$(zbr "$(printf '%s\n' http mcloud.example.com 8082 y "" "" y "" https://idp.example.com/authorize \
+  https://idp.example.com/token https://idp.example.com/userinfo mcloud-client secret "" example.com "" n)" setup)"
+check "oauth2 is the default sign-in of a new setup at a public address" "auth-oauth2" "$(value .env AUTH_SYSTEM)"
+check_contains "the WireGuard tunnel is asked at a public address" "The WireGuard tunnel of the nodes encrypts every flow" "$output"
+check "the tunnel is off by default without the wireguard module" "false" "$(value .env NODES_WIREGUARD)"
+# the mock sign-in at a public address is confirmed, a declined one asks the sign-in again
+rm -f "${MCLOUD}/variables.env" "${MCLOUD}/backup/settings.env"
+output="$(zbr "$(printf '%s\n' http mcloud.example.com 8082 y "" "" y mock n ldap ldap://ldap.example.com:389 "" \
+  "ou=people,dc=example,dc=com" "" n n)" setup)"
+check_contains "the mock sign-in at a public address is explained" \
+  "The mock sign-in at the public address http://mcloud.example.com:8082: whoever has the shared password" "$output"
+check "a declined mock sign-in asks the sign-in again" "auth-ldap" "$(value .env AUTH_SYSTEM)"
+if [[ -n "$TIMEOUT" ]]; then
+  output="$(zbr_end "$(printf '%s\n' http mcloud.example.com 8082 y "" "" y mock)" setup)"
+  check_contains "the end of the input at the confirmation of the mock sign-in fails" "exit 1" "$output"
+  check_contains "the end of the input at the confirmation of the mock sign-in is explained" \
+    "The input ended at the question 'The mock sign-in at a public address anyway?'" "$output"
+else
+  skip_check "the end of the input at the confirmation of the mock sign-in" "requires timeout"
+fi
+# a private address: the mock sign-in by default without a question, no question of the tunnel, no warning of start
+rm -f "${MCLOUD}/variables.env" "${MCLOUD}/backup/settings.env"
+output="$(zbr "$(printf '%s\n' http localhost 8082 y "" "" y "" n)" setup)"
+check "the mock sign-in by default at a private address" "auth-mock" "$(value .env AUTH_SYSTEM)"
+check_not_contains "the mock sign-in at a private address is not confirmed" "The mock sign-in at the public address" "$output"
+check_not_contains "no question of the tunnel at a private address" "The WireGuard tunnel of the nodes encrypts" "$output"
+check_not_contains "start does not warn about the mock sign-in at a private address" "The mock sign-in is on at a public address" \
+  "$(zbr "" start)"
+# a new setup at a public address with the wireguard module: the tunnel is on by default, with its key
+rm -f "${MCLOUD}/variables.env" "${MCLOUD}/backup/settings.env"
+stub uname 'echo Linux'
+stub modinfo 'exit 0'
+zbr "$(printf '%s\n' http mcloud.example.com 8082 y "" "" y mock y "" n)" setup > /dev/null
+check "the tunnel is on by default with the wireguard module" "true" "$(value .env NODES_WIREGUARD)"
+wg_key="$(value variables.env NODES_WG_PRIVATE_KEY)"
+check "the key of the tunnel is made" "44" "${#wg_key}"
+# a change of the tunnel of an earlier setup: every node joins again
+output="$(zbr "$(printf '%s\n' http mcloud.example.com 8082 y "" "" y mock y n n)" setup)"
+check "the tunnel is turned off" "false" "$(value .env NODES_WIREGUARD)"
+check_contains "turning the tunnel off asks for new invites" \
+  "The WireGuard tunnel of the nodes is turned off: every node joins again with a new invite" "$output"
+rm -f "${WORK}/bin/uname" "${WORK}/bin/modinfo"
+for file in .env variables.env backup/settings.env; do
+  mv "${WORK}/public.${file##*/}" "${MCLOUD}/${file}"
+done
 
 section "setup of Zebrunner CE"
 rm -f "${MCLOUD}/variables.env" "${MCLOUD}/backup/settings.env"
@@ -1479,7 +1535,8 @@ key_inode="$(inode configuration/wireguard/private-key)"
 zbr "" start > /dev/null
 check "start keeps the private key" "$wg_key" "$(value variables.env NODES_WG_PRIVATE_KEY)"
 check "the key file is written in place" "$key_inode" "$(inode configuration/wireguard/private-key)"
-output="$(zbr "$(answers https mcloud.example.com 443 "" "")" setup)"
+# the question of the tunnel: the previous value is the default
+output="$(zbr "$(printf '%s\n' https mcloud.example.com 443 y "" "" y mock y "" n)" setup)"
 check "the setup keeps the tunnel on" "true:10.234.0.0/24" "$(value .env NODES_WIREGUARD):$(value .env NODES_WG_NETWORK)"
 check "the setup keeps the private key" "$wg_key" "$(value variables.env NODES_WG_PRIVATE_KEY)"
 check "the setup writes the derived values" "127.0.0.1:10.234.0.1:$(wg_public)" \
