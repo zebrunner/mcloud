@@ -81,6 +81,19 @@ image() {
   build "$1" "$2"
 }
 
+# local_agent_image <repository> <variable of versions.yml>: a built image of the device host gets a tag of its own,
+# <tag>-e2e, in versions.yml of mcloud-agent: the deployment of mcloud-agent pulls its images, which would replace the
+# built one by the published one of the same tag (the device host would run the STF of develop, not of the branch)
+local_agent_image() {
+  local tag
+  tag="$(agent_tag "$2")"
+  if [[ "$BUILT" == true ]]; then
+    docker tag "public.ecr.aws/zebrunner/$1:${tag}" "public.ecr.aws/zebrunner/$1:${tag}-e2e"
+    sed -i.bak "s/^$2: .*/$2: ${tag}-e2e/" "${DIR}/mcloud-agent/versions.yml"
+    log "$1:${tag}-e2e is the built image for mcloud-agent"
+  fi
+}
+
 # mcloud_tag <variable>: a tag of .env.original of mcloud
 mcloud_tag() {
   sed -n "s/^$1=//p" "${REPO}/.env.original"
@@ -107,11 +120,15 @@ sed -i.bak -E "s#^FROM public\.ecr\.aws/zebrunner/stf:[^ ]+#FROM public.ecr.aws/
 if [[ "$stf_built" == true ]]; then
   log "mcloud-device:$(agent_tag DEVICE_VERSION) is built on the built stf"
   build mcloud-device "$(agent_tag DEVICE_VERSION)"
+  BUILT=true
 else
   image mcloud-device "$(agent_tag DEVICE_VERSION)"
 fi
+local_agent_image mcloud-device DEVICE_VERSION
 image appium "$(agent_tag APPIUM_VERSION)"
+local_agent_image appium APPIUM_VERSION
 image mcloud-android-connector "$(agent_tag ANDROID_CONNECTOR_VERSION)"
+local_agent_image mcloud-android-connector ANDROID_CONNECTOR_VERSION
 log "uploader:$(agent_tag UPLOADER_VERSION)"
 docker pull --quiet "public.ecr.aws/zebrunner/uploader:$(agent_tag UPLOADER_VERSION)"
 
