@@ -11,10 +11,13 @@ source "${REPO}/patch/ui.sh"
 MCLOUD="${WORK}/mcloud"
 copy_repo "$MCLOUD"
 
-# docker records its calls; curl answers the address of ifconfig.me
+# docker records its calls; the volumes of ${STUB_DIR}/volumes exist (one per line, docker volume ls lists them); curl
+# answers the address of ifconfig.me
 # shellcheck disable=SC2016
 stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
 [[ "$1" == "inspect" ]] && echo true
+[[ "$1 $2" == "volume inspect" ]] && { grep -qx "$3" "${STUB_DIR}/volumes" 2> /dev/null || exit 1; }
+[[ "$1 $2" == "volume ls" ]] && cat "${STUB_DIR}/volumes" 2> /dev/null
 exit 0'
 # shellcheck disable=SC2016
 stub curl '[[ "$*" == *ifconfig.me* ]] && echo 203.0.113.10 && exit 0
@@ -228,6 +231,72 @@ check "the setup keeps the MDM settings of .env" "true" "$(value .env MDM_ENABLE
 touch "${MCLOUD}/configuration/mdm/android/mcloud-mdm-agent.apk"
 check_not_contains "the agent APK is there" "mcloud-mdm-agent.apk is missing" "$(zbr "" start)"
 
+section "the secrets of the databases of the MDM are never made again"
+printf '%s\n' mcloud_mcloud-mdm-data mcloud_mcloud-mdm-mysql mcloud_mcloud-mdm-postgres > "${WORK}/volumes"
+cp "${MCLOUD}/mdm.env" "${WORK}/mdm.env.kept"
+rm -f "${MCLOUD}/mdm.env"
+reset_calls
+output="$(zbr "" start)"
+check "a missing mdm.env with the volumes of the MDM fails the start" "1" "$?"
+check_contains "the secrets of the databases are named" "mdm.env has no MYSQL_PASSWORD (mcloud-mdm-mysql), HMDM_PASSWORD, HMDM_SHARED_SECRET and SQL_PASS (mcloud-mdm-postgres)" "$output"
+check_contains "the restore of mdm.env is explained" "Restore mdm.env (mdm.env.bak of ./zebrunner.sh backup" "$output"
+check "no new mdm.env, nothing started" "no:" "$(exists mdm.env):$(compose_calls | grep '|up|')"
+grep -v '^HMDM_SHARED_SECRET=' "${WORK}/mdm.env.kept" > "${MCLOUD}/mdm.env"
+output="$(zbr "" start)"
+check "a missing shared secret of the agents with the volume of Headwind MDM fails the start" "1" "$?"
+check "no new shared secret" "" "$(value mdm.env HMDM_SHARED_SECRET)"
+printf '%s\n' mcloud_mcloud-mdm-data mcloud_mcloud-mdm-mysql > "${WORK}/volumes"
+zbr "" start > /dev/null
+check "an MDM without the volume of Headwind MDM (an earlier MCloud) gets the secrets of Headwind MDM" "32:${token}" \
+  "$(value mdm.env HMDM_SHARED_SECRET | tr -d '\n' | wc -c | tr -d ' '):$(value mdm.env MDM_ENROLL_TOKEN)"
+cp "${WORK}/mdm.env.kept" "${MCLOUD}/mdm.env"
+
+section "backup and restore of the volumes of the MDM"
+# the volume of the configuration of Headwind MDM is gone: its archive of an earlier backup goes
+printf '%s\n' mcloud_mcloud-mdm-data mcloud_mcloud-mdm-mysql mcloud_mcloud-mdm-postgres > "${WORK}/volumes"
+touch "${MCLOUD}/backup/mdm-mcloud-mdm-hmdm-config.tar.gz"
+reset_calls
+zbr "" backup > /dev/null
+alpine="alpine:$(value .env TAG_ALPINE)"
+check "the archive of a volume that is gone is removed by backup" "no" "$(exists backup/mdm-mcloud-mdm-hmdm-config.tar.gz)"
+check_not_contains "backup archives no volume that is gone" "mcloud-mdm-hmdm-config:/data" "$(calls docker)"
+for volume in mcloud-mdm-data mcloud-mdm-mysql mcloud-mdm-postgres; do
+  check_contains "backup archives ${volume}, for the user only" \
+    "run|--rm|-v|mcloud_${volume}:/data:ro|-v|${MCLOUD}/backup:/var/backup|${alpine}|sh|-c|tar -czf /var/backup/mdm-${volume}.tar.gz -C /data . && chown $(id -u):$(id -g) /var/backup/mdm-${volume}.tar.gz && chmod 600 /var/backup/mdm-${volume}.tar.gz" \
+    "$(calls docker)"
+done
+check_not_contains "backup leaves out the volumes made again" "mcloud-mdm-ca:/data" "$(calls docker)"
+check "backup copies mdm.env with the volumes" "$token" "$(value mdm.env.bak MDM_ENROLL_TOKEN)"
+# the stub writes no archive: the ones of the test
+mkdir -p "${WORK}/vol" && echo state > "${WORK}/vol/state"
+for volume in rethinkdb mdm-mcloud-mdm-data mdm-mcloud-mdm-mysql; do
+  tar -czf "${MCLOUD}/backup/${volume}.tar.gz" -C "${WORK}/vol" .
+done
+rm -f "${MCLOUD}"/backup/mdm-mcloud-mdm-postgres.tar.gz
+# another archive of backup/ is no volume of the MDM: restore leaves it alone
+touch "${MCLOUD}/backup/mdm-mcloud-mdm-other.tar.gz"
+mv "${MCLOUD}/mdm.env.bak" "${WORK}/mdm.env.bak"
+reset_calls
+output="$(zbr "" restore)"
+check "restore of the volumes of the MDM without mdm.env.bak fails" "1" "$?"
+check_contains "the missing mdm.env.bak is reported" "has the volumes of the MDM but no mdm.env.bak" "$output"
+check "restore without mdm.env.bak changes nothing" "" "$(compose_calls)"
+mv "${WORK}/mdm.env.bak" "${MCLOUD}/mdm.env.bak"
+printf '%s\n' mcloud_mcloud-mdm-data > "${WORK}/volumes"
+reset_calls
+zbr "" restore > /dev/null
+check "restore extracts the database, then the volumes of the MDM, then removes the containers" "rethinkdb
+mcloud_mcloud-mdm-data
+volume create mcloud_mcloud-mdm-mysql
+mcloud_mcloud-mdm-mysql
+down" "$(calls docker | sed -n -e 's/.*rethinkdb:.*/rethinkdb/p' -e 's/^run|--rm|-v|\(mcloud_mcloud-mdm-[a-z]*\):\/data|.*/\1/p' \
+  -e 's/^volume|create|.*|\(mcloud_mcloud-mdm-[a-z]*\)$/volume create \1/p' -e 's/^compose|.*|down$/down/p')"
+check_contains "an archive replaces the content of its volume" "find /data -mindepth 1 -delete && tar -xzf /var/backup/mdm-mcloud-mdm-data.tar.gz -C /data" "$(calls docker)"
+check_contains "a new volume is one of the project of docker compose" "volume|create|--label|com.docker.compose.project=mcloud|--label|com.docker.compose.volume=mcloud-mdm-mysql|mcloud_mcloud-mdm-mysql" "$(calls docker)"
+check_not_contains "restore takes no other archive" "mdm-mcloud-mdm-other" "$(calls docker)"
+rm -f "${MCLOUD}/backup/mdm-mcloud-mdm-other.tar.gz"
+rm -f "${WORK}/volumes"
+
 section "a configuration of stf-proxy of a setup before the MDM"
 cp "${MCLOUD}/.env" "${WORK}/env.current"
 grep -vE '^(MDM_|TAG_MDM|TAG_NANOHUB|TAG_HMDM)' "${WORK}/env.current" > "${MCLOUD}/.env"
@@ -292,11 +361,46 @@ check "MDM_ENABLED=false removes the locations" "" "$(ls "${MCLOUD}/${PROXY}"/*.
 check "MDM_ENABLED=false keeps mdm.env (the passwords of the databases)" "yes" "$(exists mdm.env)"
 zbr "" backup > /dev/null
 check "backup copies mdm.env" "$token" "$(value mdm.env.bak MDM_ENROLL_TOKEN)"
-reset_calls
-printf 'y\n' | env -i HOME="${WORK}" PATH="${WORK}/bin:/usr/bin:/bin:/usr/sbin:/sbin" TERM=dumb COLUMNS=80 STUB_DIR="$WORK" \
-  /bin/bash "${MCLOUD}/zebrunner.sh" shutdown > /dev/null 2>&1
-check "shutdown removes the MDM with its volumes" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down|-v" "$(compose_calls | tail -n 1)"
+# shutdown_with <input> [<NAME=value>...]: a shutdown of a copy of the settings, with the volumes of the project
+shutdown_with() {
+  local input="$1"
+  shift
+  for file in .env variables.env mdm.env mdm.env.bak backup/settings.env; do
+    cp "${MCLOUD}/${file}" "${WORK}/kept.${file//\//_}" 2> /dev/null
+  done
+  printf '%s\n' mcloud_stf-db-volume mcloud_mcloud-mdm-data mcloud_mcloud-mdm-mysql > "${WORK}/volumes"
+  reset_calls
+  printf '%b' "$input" | env -i HOME="${WORK}" PATH="${WORK}/bin:/usr/bin:/bin:/usr/sbin:/sbin" TERM=dumb COLUMNS=80 STUB_DIR="$WORK" \
+    "$@" /bin/bash "${MCLOUD}/zebrunner.sh" shutdown 2>&1 | unwrap
+}
+# restore_settings: the settings of before shutdown_with
+restore_settings() {
+  for file in .env variables.env mdm.env mdm.env.bak backup/settings.env; do
+    cp "${WORK}/kept.${file//\//_}" "${MCLOUD}/${file}" 2> /dev/null
+  done
+  rm -f "${WORK}/volumes"
+}
+output="$(shutdown_with 'y\nn\n')"
+check_contains "shutdown explains what the devices lose with the MDM" "an Android device with the agent as its device owner can only be reset to factory settings" "$output"
+check "a declined removal of the MDM keeps its volumes" "volume|rm|mcloud_stf-db-volume" "$(calls docker | grep '^volume|rm|')"
+check "a declined removal of the MDM keeps mdm.env and its backup" "yes:yes" "$(exists mdm.env):$(exists mdm.env.bak)"
+check_contains "the kept MDM is reported" "The MDM is kept: the volumes mcloud_mcloud-mdm-*, mdm.env and mdm.env.bak" "$output"
+restore_settings
+shutdown_with "" SHUTDOWN_CONFIRMED=1 > /dev/null
+check "a shutdown of Zebrunner CE keeps the MDM" "volume|rm|mcloud_stf-db-volume:yes" "$(calls docker | grep '^volume|rm|'):$(exists mdm.env)"
+restore_settings
+shutdown_with "" SHUTDOWN_CONFIRMED=1 MDM_SHUTDOWN_CONFIRMED=1 > /dev/null
+check "MDM_SHUTDOWN_CONFIRMED=1 removes the MDM too" "volume|rm|mcloud_stf-db-volume
+volume|rm|mcloud_mcloud-mdm-data
+volume|rm|mcloud_mcloud-mdm-mysql:no" "$(calls docker | grep '^volume|rm|'):$(exists mdm.env)"
+restore_settings
+shutdown_with 'y\ny\n' > /dev/null
+check "shutdown removes the services" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down" "$(compose_calls | tail -n 1)"
+check "a confirmed removal of the MDM removes its volumes" "volume|rm|mcloud_stf-db-volume
+volume|rm|mcloud_mcloud-mdm-data
+volume|rm|mcloud_mcloud-mdm-mysql" "$(calls docker | grep '^volume|rm|')"
 check "shutdown removes mdm.env and its backup" "no:no" "$(exists mdm.env):$(exists mdm.env.bak)"
 check "shutdown keeps the agent APK" "yes" "$(exists configuration/mdm/android/mcloud-mdm-agent.apk)"
+rm -f "${WORK}/volumes"
 
 finish

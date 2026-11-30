@@ -17,7 +17,10 @@ stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
 [[ "$1 $2" == "network inspect" && "$NO_NETWORK" == "1" ]] && exit 1
 [[ "$1 $2" == "compose ps" ]] && cat "${STUB_DIR}/running" 2> /dev/null
 # the volume of the database exists with ${STUB_DIR}/db-volume; docker ps: the folder of ${STUB_DIR}/project-dir runs it
+# the volumes of the MDM: the ones of ${STUB_DIR}/volumes (one per line, docker volume ls lists them)
+[[ "$1 $2" == "volume inspect" && "$3" == *_mcloud-mdm-* ]] && { grep -qx "$3" "${STUB_DIR}/volumes" 2> /dev/null || exit 1; }
 [[ "$1 $2" == "volume inspect" ]] && { [[ -f "${STUB_DIR}/db-volume" ]] || exit 1; }
+[[ "$1 $2" == "volume ls" ]] && cat "${STUB_DIR}/volumes" 2> /dev/null
 [[ "$1" == "ps" ]] && cat "${STUB_DIR}/project-dir" 2> /dev/null
 # docker inspect of stf-proxy: running unless ${STUB_DIR}/proxy-down; docker exec: the ports of ${STUB_DIR}/unreachable fail
 [[ "$1" == "inspect" ]] && { [[ -f "${STUB_DIR}/proxy-down" ]] && echo false || echo true; }
@@ -1160,9 +1163,22 @@ check "backup stops the database and the STF units for the copy, then starts the
 compose|stop|rethinkdb|stf-app|stf-websocket
 run|--rm|--volumes-from|rethinkdb|-v|${MCLOUD}/backup:/var/backup|rethinkdb:${tag}|sh|-c|tar -czf /var/backup/rethinkdb.tar.gz /data \
 && chown $(id -u):$(id -g) /var/backup/rethinkdb.tar.gz && chmod 600 /var/backup/rethinkdb.tar.gz
-compose|start|rethinkdb|stf-app|stf-websocket" "$(docker_calls)"
+compose|start|rethinkdb|stf-app|stf-websocket" "$(docker_calls | grep -v '^volume|inspect|')"
 rm -f "${WORK}/running"
+# restore checks the backup first: without the archive of the database (the stub of docker writes none) nothing changes
 echo "changed" > "${MCLOUD}/variables.env"
+reset_calls
+output="$(zbr "" restore)"
+check "restore without the archive of the database fails" "1" "$?"
+check_contains "the missing archive is reported" "backup/rethinkdb.tar.gz missing" "$output"
+check "restore without the archive changes nothing" "changed:" "$(cat "${MCLOUD}/variables.env"):$(docker_calls)"
+echo "not an archive" > "${MCLOUD}/backup/rethinkdb.tar.gz"
+output="$(zbr "" restore)"
+check "restore of an archive that cannot be read fails" "1" "$?"
+check_contains "the unreadable archive is reported" "backup/rethinkdb.tar.gz is not an archive that can be read" "$output"
+check "restore of an unreadable archive changes nothing" "changed:" "$(cat "${MCLOUD}/variables.env"):$(docker_calls)"
+mkdir -p "${WORK}/data" && echo db > "${WORK}/data/table"
+tar -czf "${MCLOUD}/backup/rethinkdb.tar.gz" -C "$WORK" data
 reset_calls
 zbr "" restore > /dev/null
 check "restore brings variables.env back" "same" "$(cmp -s "${MCLOUD}/variables.env" "${MCLOUD}/variables.env.bak" && echo same)"
@@ -1801,10 +1817,15 @@ check "shutdown --help removes nothing, even confirmed" "yes:yes:" \
 check_contains "shutdown --help explains the shutdown" "> ./zebrunner.sh shutdown" "$output"
 zbr "n\n" shutdown > /dev/null
 check "a declined shutdown keeps the settings" "yes:" "$([[ -f "${MCLOUD}/.env" ]] && echo yes):$(docker_calls)"
+printf '%s\n' mcloud_stf-db-volume mcloud_stf-temp-volume > "${WORK}/volumes"
+reset_calls
 zbr_env=(SHUTDOWN_CONFIRMED=1)
 zbr "" shutdown > /dev/null
 zbr_env=()
-check "shutdown removes the services and their volumes" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down|-v" "$(docker_calls)"
+rm -f "${WORK}/volumes"
+check "shutdown removes the services and the volumes of the project" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down
+volume|rm|mcloud_stf-db-volume
+volume|rm|mcloud_stf-temp-volume" "$(docker_calls | grep -v -e '^volume|inspect|' -e '^volume|ls|')"
 for file in .env variables.env grid.env backup/settings.env configuration/stf-proxy/nginx.conf configuration/adb-relay/stf-token \
   configuration/stf-proxy/grid-auth.conf configuration/stf-proxy/nginx.conf.sha256 configuration/stf-proxy/trusted-proxies.conf; do
   check "shutdown removes ${file}" "no" "$([[ -e "${MCLOUD}/${file}" ]] && echo yes || echo no)"
