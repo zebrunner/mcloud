@@ -626,9 +626,10 @@ restore() {
     ui_callout error "The backup is not complete, ${missing} missing (./zebrunner.sh backup makes them): nothing is restored."
     return 1
   fi
-  for file in backup/mdm-*.tar.gz; do
-    if [[ -f "$file" ]]; then
-      archives+=("$file")
+  local volume
+  for volume in $MDM_STATE_VOLUMES; do
+    if [[ -f "backup/mdm-${volume}.tar.gz" ]]; then
+      archives+=("backup/mdm-${volume}.tar.gz")
     fi
   done
   for file in backup/rethinkdb.tar.gz "${archives[@]+"${archives[@]}"}"; do
@@ -669,14 +670,9 @@ restore() {
     ui_callout error "The database was not extracted from backup/rethinkdb.tar.gz: the services stay stopped, the settings are the ones of the backup. Run ./zebrunner.sh restore again."
     return 1
   fi
-  local volume
   for file in "${archives[@]+"${archives[@]}"}"; do
     volume="${file#backup/mdm-}"
     volume="${volume%.tar.gz}"
-    case " ${MDM_STATE_VOLUMES} " in
-    *" ${volume} "*) ;;
-    *) continue ;;
-    esac
     # a volume docker compose takes as its own (its labels), its content replaced by the one of the archive
     if ! mdm_volume_exists "$volume" && ! docker volume create --label "com.docker.compose.project=$(compose_project)" \
       --label "com.docker.compose.volume=${volume}" "$(compose_project)_${volume}" > /dev/null; then
