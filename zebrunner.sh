@@ -53,6 +53,8 @@ setup() {
   local is_new=1
   local sign_in="zebrunner"
   local previous_env=""
+  # NODES_WIREGUARD of the interactive setup (set_nodes_wireguard), empty: the one of the previous .env is kept
+  WG_ANSWER=""
   # the settings of the previous setup (the generated secrets, the tokens) are kept
   if [[ -f variables.env ]]; then
     is_new=0
@@ -109,6 +111,7 @@ setup() {
     url="${ZBR_PROTOCOL}://${ZBR_HOSTNAME}:${ZBR_MCLOUD_PORT}"
     set_sign_in "$url"
     sign_in="$ZBR_MCLOUD_SIGN_IN"
+    set_nodes_wireguard "$url" "$is_new"
   fi
 
   ui_section "Files" "2/3"
@@ -128,7 +131,8 @@ setup() {
   fi
   # the private key of the WireGuard tunnel of the nodes, with NODES_WIREGUARD=true of the previous .env (the setup
   # keeps it), kept afterwards (README.md#wireguard-tunnel-of-the-nodes)
-  if [[ -z "$NODES_WG_PRIVATE_KEY" ]] && wg_on && ! NODES_WG_PRIVATE_KEY="$(wg_new_key)"; then
+  if [[ -z "$NODES_WG_PRIVATE_KEY" ]] && [[ "${WG_ANSWER:-$(env_setting NODES_WIREGUARD)}" == "true" ]] &&
+    ! NODES_WG_PRIVATE_KEY="$(wg_new_key)"; then
     ui_callout error "The setup makes the private key of the WireGuard tunnel with openssl (X25519, OpenSSL 1.1.1+) or python3, neither works here: install one of them (README.md#system-requirements)."
     abort_setup
   fi
@@ -137,6 +141,9 @@ setup() {
   replace .env "STF_URL=http://localhost:8082" "STF_URL=${url}"
   replace .env "STF_PORT=8082" "STF_PORT=${ZBR_MCLOUD_PORT}"
   keep_env "$previous_env"
+  if [[ -n "$WG_ANSWER" ]]; then
+    set_line .env "NODES_WIREGUARD=${WG_ANSWER}"
+  fi
 
   # the sign-in unit of STF and its path: the choice of the interactive setup, Zebrunner IAM in Zebrunner CE by default
   case "$sign_in" in
@@ -346,6 +353,7 @@ start() {
   fi
   check_htpasswd
   check_agents_address
+  check_public_mock
   check_adb_relay_auto
   check_wireguard_token
   write_stf_token
@@ -884,6 +892,14 @@ check_agents_address() {
     echo_warning "AGENTS_ADDRESS of .env is 0.0.0.0: the nodes reach MCloud at $(join_host) (the host of STF_URL, the join string of ./zebrunner.sh node-invite). A node in the network of the server or on the server itself often does not reach a public name or address (NAT hairpin): set AGENTS_ADDRESS to the LAN address of the server and run ./zebrunner.sh restart (README.md#devices-on-the-mcloud-server)."
     ;;
   esac
+}
+
+# check_public_mock: warns when the mock sign-in is on at a public STF_URL, as doctor does: whoever has the shared
+# password of the users signs in as any user who is not an admin (README.md#sign-in)
+check_public_mock() {
+  if [[ "$(env_setting AUTH_SYSTEM)" == "auth-mock" ]] && ! private_url_host "$(env_setting STF_URL)"; then
+    echo_warning "The mock sign-in is on at a public address: whoever has the password of the users signs in as any user who is not an admin, with the devices and the access tokens of that user. Use the sign-in oauth2 or ldap of ./zebrunner.sh setup for a farm on the internet (README.md#sign-in)."
+  fi
 }
 
 # require_setup: succeeds when MCloud is set up, warns otherwise
@@ -1616,22 +1632,33 @@ valid_port_range() {
 }
 
 # set_sign_in <url> [zebrunner]: asks the sign-in of STF of the interactive setup and its settings (README.md#sign-in),
-# zebrunner (Zebrunner IAM) is a choice and the default in Zebrunner CE
+# zebrunner (Zebrunner IAM) is a choice and the default in Zebrunner CE. At a public URL oauth2 is the default of a new
+# setup and the mock sign-in is confirmed: its users may sign in as each other
 set_sign_in() {
   local answer
   local choices="mock|oauth2|ldap"
   local question="mock (any name and email behind a shared password), oauth2 (OpenID Connect) or ldap"
+  local default=mock
+  local public=""
+  if ! private_url_host "$1"; then
+    public=1
+    default=oauth2
+  fi
   if [[ "$2" == "zebrunner" ]]; then
     choices="zebrunner|${choices}"
     question="zebrunner (Zebrunner IAM of Zebrunner CE), ${question}"
+    default=zebrunner
   fi
-  ZBR_MCLOUD_SIGN_IN="${ZBR_MCLOUD_SIGN_IN:-${2:-mock}}"
+  ZBR_MCLOUD_SIGN_IN="${ZBR_MCLOUD_SIGN_IN:-${default}}"
   local ended
   while true; do
     ended=0
     read -r -p "$(ui_prompt "Sign-in of STF: ${question}" "[${ZBR_MCLOUD_SIGN_IN}]")" answer || ended=1
     answer="${answer:-$ZBR_MCLOUD_SIGN_IN}"
     if [[ "$answer" =~ ^(${choices})$ ]]; then
+      if [[ "$answer" == "mock" && -n "$public" ]] && ! confirm_public_mock "$1"; then
+        continue
+      fi
       ZBR_MCLOUD_SIGN_IN="$answer"
       break
     fi
@@ -1671,6 +1698,64 @@ set_sign_in() {
     ask LDAP_SEARCH_FIELD "Attribute of the user name"
     ;;
   esac
+}
+
+# confirm_public_mock <url>: the mock sign-in at the public URL is confirmed (README.md#sign-in); the end of the input
+# ends the setup, the mock sign-in is never taken without an answer
+confirm_public_mock() {
+  local answer
+  local ended=0
+  ui_warn "The mock sign-in at the public address ${1}: whoever has the shared password of the users signs in as any user who is not an admin, with the devices and the access tokens of that user. oauth2 or ldap identify every user (README.md#sign-in)."
+  while true; do
+    read -r -p "$(ui_prompt "The mock sign-in at a public address anyway?" "[y/N]")" answer || ended=1
+    case "$answer" in
+    y | Y)
+      return 0
+      ;;
+    n | N)
+      return 1
+      ;;
+    "")
+      end_of_input "$ended" "The mock sign-in at a public address anyway?" "The mock sign-in at a public address needs the answer y."
+      return 1
+      ;;
+    esac
+    end_of_input "$ended" "The mock sign-in at a public address anyway?" "Please answer y (yes) or n (no)."
+    ui_warn "Please answer y (yes) or n (no)."
+  done
+}
+
+# set_nodes_wireguard <url> <new>: asks the WireGuard tunnel of the nodes (README.md#wireguard-tunnel-of-the-nodes) at a
+# public URL into WG_ANSWER (true or false): on by default for a new setup (<new> 1) where the kernel has wireguard,
+# otherwise NODES_WIREGUARD of the previous .env; at a private URL the previous value is kept without a question
+set_nodes_wireguard() {
+  local port
+  local previous
+  local default=n
+  previous="$(env_setting NODES_WIREGUARD)"
+  previous="${previous:-false}"
+  WG_ANSWER="$previous"
+  if private_url_host "$1"; then
+    return 0
+  fi
+  if [[ "$2" -eq 1 ]]; then
+    if wg_kernel; then
+      default=y
+    fi
+  elif [[ "$previous" == "true" ]]; then
+    default=y
+  fi
+  port="$(env_setting NODES_WG_PORT)"
+  port="${port:-$(sed -n 's/^NODES_WG_PORT=//p' .env.original)}"
+  ui_info "The WireGuard tunnel of the nodes encrypts every flow between this server and its nodes (the token of a node, Appium, the screens); without it they are plain HTTP over the network between them. It needs the wireguard module of the kernel of this server (Linux 5.6+, not Docker Desktop) and the UDP port ${port} open to the nodes (README.md#wireguard-tunnel-of-the-nodes)."
+  if confirm "" "Nodes through the WireGuard tunnel?" "$default"; then
+    WG_ANSWER=true
+  else
+    WG_ANSWER=false
+  fi
+  if [[ "$2" -ne 1 && "$WG_ANSWER" != "$previous" ]]; then
+    ui_warn "The WireGuard tunnel of the nodes is turned $([[ "$WG_ANSWER" == "true" ]] && echo on || echo off): every node joins again with a new invite of ./zebrunner.sh node-invite (README.md#wireguard-tunnel-of-the-nodes)."
+  fi
 }
 
 # curve_pair: `public=<key>` and `secret=<key>` of a new CURVE key pair of ZeroMQ, 64 hex characters as of
@@ -1832,7 +1917,7 @@ command_help() {
   setup)
     ui_usage "./zebrunner.sh setup"
     echo
-    ui_paragraph "Writes .env, variables.env and configuration/stf-proxy/nginx.conf from their *.original files, then offers to start the services. It asks the protocol, the host, the port and the sign-in; the next setups offer the answers of the previous one and keep its values and secrets. ZBR_HOSTNAME=<host> offers that host instead of the public address of ifconfig.me."
+    ui_paragraph "Writes .env, variables.env and configuration/stf-proxy/nginx.conf from their *.original files, then offers to start the services. It asks the protocol, the host, the port and the sign-in (oauth2 by default and a confirmed mock sign-in at a public address), and the WireGuard tunnel of the nodes at a public address; the next setups offer the answers of the previous one and keep its values and secrets. ZBR_HOSTNAME=<host> offers that host instead of the public address of ifconfig.me."
     ;;
   start)
     ui_usage "./zebrunner.sh start"
