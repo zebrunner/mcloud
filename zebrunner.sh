@@ -1433,6 +1433,7 @@ check_adb_relay_auto() {
   local auto
   local ports
   local seconds
+  local proxy_protocol
   adb_relay=""
   auto="$(sed -n 's/^ADB_RELAY=//p' .env)"
   case "$auto" in
@@ -1456,6 +1457,16 @@ check_adb_relay_auto() {
   if [[ -n "$seconds" && ! "$seconds" =~ ^[1-9][0-9]*$ ]]; then
     echo_warning "ADB_RELAY_SYNC_SECONDS of .env '${seconds}' is not a number of seconds: adb-relay reads the devices every 300 seconds."
   fi
+  proxy_protocol="$(sed -n 's/^ADB_RELAY_PROXY_PROTOCOL=//p' .env)"
+  case "$proxy_protocol" in
+  "" | true) ;;
+  false)
+    echo_warning "ADB_RELAY_PROXY_PROTOCOL of .env is false: the nodes see adb-relay instead of the users, the allowlist of their remote debug refuses the relayed connections unless it has the address of this server (README.md#remote-debug-through-the-adb-relay)."
+    ;;
+  *)
+    echo_warning "ADB_RELAY_PROXY_PROTOCOL of .env '${proxy_protocol}' is not true or false: adb-relay sends the PROXY protocol header."
+    ;;
+  esac
   if [[ -z "$(stf_token)" ]]; then
     echo_warning "STF_TOKEN of variables.env is empty: adb-relay (ADB_RELAY=true) relays no device of STF. Set an access token of STF there (Settings, Keys) and run ./zebrunner.sh start: adb-relay reads it on its next sync."
   fi
