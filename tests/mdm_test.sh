@@ -58,11 +58,12 @@ exists() {
 
 PROXY="configuration/stf-proxy/mdm"
 
-# the answers of the interactive setup: https on mcloud.example.com:443, the admin, the mock sign-in, no start
+# the answers of the interactive setup: https on mcloud.example.com:443, the admin, the mock sign-in (confirmed at the
+# public address), no WireGuard tunnel, no start
 mkdir -p "${MCLOUD}/configuration/stf-proxy/ssl"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=mcloud.example.com" \
   -keyout "${MCLOUD}/configuration/stf-proxy/ssl/ssl.key" -out "${MCLOUD}/configuration/stf-proxy/ssl/ssl.crt" > /dev/null 2>&1
-SETUP_ANSWERS="https\nmcloud.example.com\n443\ny\n\n\ny\n\nn\n"
+SETUP_ANSWERS="https\nmcloud.example.com\n443\ny\n\n\ny\nmock\ny\nn\nn\n"
 
 section "the MDM is off by default"
 zbr "$SETUP_ANSWERS" setup > /dev/null
