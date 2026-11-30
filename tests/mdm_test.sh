@@ -252,12 +252,15 @@ check "an MDM without the volume of Headwind MDM (an earlier MCloud) gets the se
 cp "${WORK}/mdm.env.kept" "${MCLOUD}/mdm.env"
 
 section "backup and restore of the volumes of the MDM"
-printf '%s\n' mcloud_mcloud-mdm-data mcloud_mcloud-mdm-mysql mcloud_mcloud-mdm-postgres mcloud_mcloud-mdm-hmdm-config > "${WORK}/volumes"
-touch "${MCLOUD}/backup/mdm-mcloud-mdm-gone.tar.gz"
+# the volume of the configuration of Headwind MDM is gone: its archive of an earlier backup goes
+printf '%s\n' mcloud_mcloud-mdm-data mcloud_mcloud-mdm-mysql mcloud_mcloud-mdm-postgres > "${WORK}/volumes"
+touch "${MCLOUD}/backup/mdm-mcloud-mdm-hmdm-config.tar.gz"
 reset_calls
 zbr "" backup > /dev/null
 alpine="alpine:$(value .env TAG_ALPINE)"
-for volume in mcloud-mdm-data mcloud-mdm-mysql mcloud-mdm-postgres mcloud-mdm-hmdm-config; do
+check "the archive of a volume that is gone is removed by backup" "no" "$(exists backup/mdm-mcloud-mdm-hmdm-config.tar.gz)"
+check_not_contains "backup archives no volume that is gone" "mcloud-mdm-hmdm-config:/data" "$(calls docker)"
+for volume in mcloud-mdm-data mcloud-mdm-mysql mcloud-mdm-postgres; do
   check_contains "backup archives ${volume}, for the user only" \
     "run|--rm|-v|mcloud_${volume}:/data:ro|-v|${MCLOUD}/backup:/var/backup|${alpine}|sh|-c|tar -czf /var/backup/mdm-${volume}.tar.gz -C /data . && chown $(id -u):$(id -g) /var/backup/mdm-${volume}.tar.gz && chmod 600 /var/backup/mdm-${volume}.tar.gz" \
     "$(calls docker)"
@@ -269,7 +272,9 @@ mkdir -p "${WORK}/vol" && echo state > "${WORK}/vol/state"
 for volume in rethinkdb mdm-mcloud-mdm-data mdm-mcloud-mdm-mysql; do
   tar -czf "${MCLOUD}/backup/${volume}.tar.gz" -C "${WORK}/vol" .
 done
-rm -f "${MCLOUD}"/backup/mdm-mcloud-mdm-postgres.tar.gz "${MCLOUD}"/backup/mdm-mcloud-mdm-hmdm-config.tar.gz
+rm -f "${MCLOUD}"/backup/mdm-mcloud-mdm-postgres.tar.gz
+# another archive of backup/ is no volume of the MDM: restore leaves it alone
+touch "${MCLOUD}/backup/mdm-mcloud-mdm-other.tar.gz"
 mv "${MCLOUD}/mdm.env.bak" "${WORK}/mdm.env.bak"
 reset_calls
 output="$(zbr "" restore)"
@@ -288,7 +293,8 @@ down" "$(calls docker | sed -n -e 's/.*rethinkdb:.*/rethinkdb/p' -e 's/^run|--rm
   -e 's/^volume|create|.*|\(mcloud_mcloud-mdm-[a-z]*\)$/volume create \1/p' -e 's/^compose|.*|down$/down/p')"
 check_contains "an archive replaces the content of its volume" "find /data -mindepth 1 -delete && tar -xzf /var/backup/mdm-mcloud-mdm-data.tar.gz -C /data" "$(calls docker)"
 check_contains "a new volume is one of the project of docker compose" "volume|create|--label|com.docker.compose.project=mcloud|--label|com.docker.compose.volume=mcloud-mdm-mysql|mcloud_mcloud-mdm-mysql" "$(calls docker)"
-check_not_contains "the archive of a volume that is gone was removed by backup" "mdm-mcloud-mdm-gone" "$(calls docker)"
+check_not_contains "restore takes no other archive" "mdm-mcloud-mdm-other" "$(calls docker)"
+rm -f "${MCLOUD}/backup/mdm-mcloud-mdm-other.tar.gz"
 rm -f "${WORK}/volumes"
 
 section "a configuration of stf-proxy of a setup before the MDM"
