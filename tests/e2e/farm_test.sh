@@ -327,16 +327,18 @@ check_contains "the video of the session" ".mp4" "$(cat "${WORK}/artifacts.txt" 
 cp "${WORK}/artifacts.txt" "${LOGS}/artifacts.txt" 2> /dev/null
 
 section "revocation"
-# the revocation of the node ends its open ZeroMQ sessions within seconds, with no restart of the triproxies
-# (ZEBRUNNER.md#zeromq of STF): the triproxy of the devices binds the ports of the nodes again, and the device units
-# of the node connect again with a key it refuses now
-started="$(docker inspect -f '{{.State.StartedAt}}' stf-triproxy-dev)"
+# the revocation of the node ends its open ZeroMQ sessions within seconds (ZEBRUNNER.md#zeromq of STF): the triproxy of
+# the devices ends gracefully and docker starts it again, the device units of the node connect again with a key it
+# refuses now; mcloud restarts no triproxy itself
+started="$(docker inspect -f '{{.State.StartedAt}}' stf-triproxy-app)"
 mcloud nodes revoke e2e
 check "the node is revoked" "0" "$?"
 run_check "stf-triproxy-dev ends the open ZeroMQ sessions of the revoked node" \
   wait_for 30 triproxy_logged "ending the open connections of 1 revoked or retired node keys"
 run_check "stf-triproxy-dev refuses the key of the revoked node when its device units connect again" \
   wait_for 30 triproxy_logged "of a revoked node (or a retired key)"
-check "stf-triproxy-dev was not restarted" "$started" "$(docker inspect -f '{{.State.StartedAt}}' stf-triproxy-dev)"
+run_check "stf-triproxy-dev ends gracefully" wait_for 30 triproxy_logged "Winding down for graceful exit"
+check "no abort of libzmq in stf-triproxy-dev" "" "$(docker logs stf-triproxy-dev 2>&1 | grep -F 'Assertion failed')"
+check "stf-triproxy-app was not restarted" "$started" "$(docker inspect -f '{{.State.StartedAt}}' stf-triproxy-app)"
 
 finish

@@ -443,7 +443,7 @@ The risks that stay:
 - whoever is root on a node, or in its docker group, has its key and token and acts as that node (its devices, the sessions of its devices, its uploads) until it is revoked, not as another node;
 - without the [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes) the server reaches the screens and Appium of a node over plain HTTP and WebSocket at its address; only ZeroMQ is encrypted. Someone who takes the address of a node in its network (ARP or DNS spoofing) sees that traffic: keep the nodes in a trusted network, or turn the tunnel on;
 - the limits of `stf-proxy` are per client address: behind another proxy all the clients share one, and many addresses only slow down; the 256 bits of an invite keep the guessing hopeless anyway;
-- a revocation ends the open ZeroMQ sessions of the node within 5 seconds (the triproxies bind the ports of the nodes again: all the nodes reconnect once), the grid drops a revoked node within 60 seconds and the storage may accept its token for up to 60 seconds (its cache);
+- a revocation ends the open ZeroMQ sessions of the node within 5 seconds (the triproxy of the devices ends and docker starts it again: all the nodes reconnect once), the grid drops a revoked node within 60 seconds and the storage may accept its token for up to 60 seconds (its cache);
 - `STF_TOKEN` of `variables.env` is a token of an admin of STF: `variables.env` is readable for its owner only, see [Files and secrets](#files-and-secrets).
 
 ## Services

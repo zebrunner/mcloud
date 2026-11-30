@@ -716,8 +716,8 @@ nodes() {
       api_error "The revocation of the node ${2}"
       return 1
     fi
-    # the triproxies end the open ZeroMQ sessions of a revoked key themselves within 5 seconds (ZEBRUNNER.md#zeromq of
-    # STF): no restart of them, which would cut every node for longer
+    # the triproxy of the devices ends the open ZeroMQ sessions of a revoked key itself within 5 seconds (it ends and
+    # docker starts it again, ZEBRUNNER.md#zeromq of STF): mcloud restarts no triproxy
     ui_ok "The node ${2} is revoked: its token and its key are refused, its devices are not bound to it any more; the triproxies end its open ZeroMQ sessions within 5 seconds. A new invite enrolls the node again."
     ;;
   delete)
