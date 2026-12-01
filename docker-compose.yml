@@ -508,7 +508,7 @@ services:
       - HMDM_VARIANT=os
       # the entrypoint checks the downloads of the image (the web application, the APKs of CLIENT_VERSION) with their
       # SHA-256 of configuration/mdm/hmdm.sha256: a new version needs its sums there
-      - HMDM_URL=https://h-mdm.com/files/hmdm-5.41.1-os.war
+      - HMDM_URL=https://h-mdm.com/files/hmdm-5.41.4-os.war
       - CLIENT_VERSION=6.40
     volumes:
       - ./configuration/mdm/hmdm-entrypoint.sh:/hmdm-entrypoint.sh:ro
