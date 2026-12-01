@@ -349,10 +349,10 @@ setting ADB_RELAY false
 section "stop, down, the MDM off, shutdown"
 reset_calls
 zbr "" stop > /dev/null
-check "stop stops the MDM too" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|stop" "$(compose_calls)"
+check "stop stops the MDM too" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|stop" "$(compose_calls)"
 reset_calls
 zbr "" down > /dev/null
-check "down removes the MDM too" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down" "$(compose_calls)"
+check "down removes the MDM too" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down" "$(compose_calls)"
 setting MDM_ENABLED false
 reset_calls
 zbr "" start > /dev/null
@@ -395,7 +395,7 @@ volume|rm|mcloud_mcloud-mdm-data
 volume|rm|mcloud_mcloud-mdm-mysql:no" "$(calls docker | grep '^volume|rm|'):$(exists mdm.env)"
 restore_settings
 shutdown_with 'y\ny\n' > /dev/null
-check "shutdown removes the services" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down" "$(compose_calls | tail -n 1)"
+check "shutdown removes the services" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down" "$(compose_calls | tail -n 1)"
 check "a confirmed removal of the MDM removes its volumes" "volume|rm|mcloud_stf-db-volume
 volume|rm|mcloud_mcloud-mdm-data
 volume|rm|mcloud_mcloud-mdm-mysql" "$(calls docker | grep '^volume|rm|')"
