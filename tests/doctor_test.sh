@@ -309,6 +309,56 @@ zbr doctor
 check_contains "http has no certificate" "stf-proxy serves http: no certificate." "$OUT"
 check_not_contains "http of localhost is not a warning" "is http:" "$OUT"
 
+section "ACME"
+healthy
+zbr doctor
+check_not_contains "nothing of ACME without it" "ACME" "$OUT"
+set_value .env ACME_ENABLED true
+zbr doctor
+check "ACME without its settings fails" "1" "$STATUS"
+check_contains "an empty ACME_EMAIL fails" "ACME: ACME_EMAIL '' is not an email address" "$OUT"
+check_contains "an empty ACME_DNS_PROVIDER fails" "ACME: ACME_DNS_PROVIDER '' is not the code of a DNS provider of lego" "$OUT"
+check_contains "the fix of the settings of ACME" "set it in .env, then ./zebrunner.sh start (README.md#acme)" "$OUT"
+set_value .env ACME_EMAIL admin@example.com
+set_value .env ACME_DNS_PROVIDER route53
+echo "acme" >> "${WORK}/services"
+echo "acme|running|healthy|0|acme" >> "${WORK}/ps"
+: > "${MCLOUD}/acme.env"
+chmod 600 "${MCLOUD}/acme.env"
+reset_calls
+zbr doctor
+check "a healthy server with ACME passes" "0" "$STATUS"
+check_contains "ACME and its settings" \
+  "ACME: the service acme renews the certificate of mcloud.example.com from https://acme-v02.api.letsencrypt.org/directory with the DNS-01 challenge of route53, 30 days before its expiry" "$OUT"
+check_contains "the profile acme" "compose|--profile|acme|ps|-a" "$(calls docker)"
+check_contains "acme runs" "The 7 services run" "$OUT"
+chmod 644 "${MCLOUD}/acme.env"
+zbr doctor
+check_contains "acme.env readable by others is a warning" "acme.env (644)" "$OUT"
+rm -f "${MCLOUD}/acme.env"
+zbr doctor
+check_contains "a missing acme.env is a warning" "acme.env is missing: the DNS provider gets no credentials" "$OUT"
+sed -i.bak 's/^acme|running|healthy|0/acme|running|unhealthy|0/' "${WORK}/ps"
+zbr doctor
+check_contains "an unhealthy acme fails: no new certificate" "acme got no new certificate at its last check" "$OUT"
+check_contains "an unhealthy acme: its log" "docker logs acme: the settings of ACME of .env" "$OUT"
+certificate mcloud.example.com 20
+zbr doctor
+check_contains "with ACME a certificate within ACME_RENEW_DAYS is a warning" "within 29 days" "$OUT"
+check_contains "with ACME the fix of the expiry is the log of acme" "docker logs acme: the service acme renews it" "$OUT"
+rm -f "${MCLOUD}/configuration/stf-proxy/ssl/ssl.crt"
+zbr doctor
+check_contains "with ACME a missing certificate: start gets it" "./zebrunner.sh start: the service acme gets it" "$OUT"
+healthy
+set_value .env ACME_ENABLED true
+set_value .env STF_URL http://mcloud.example.com
+zbr doctor
+check_contains "ACME with http is a warning" "ACME_ENABLED=true of .env needs an https STF_URL" "$OUT"
+healthy
+set_value .env ACME_ENABLED maybe
+zbr doctor
+check_contains "an invalid ACME_ENABLED is a warning" "ACME_ENABLED of .env is 'maybe', not true or false" "$OUT"
+
 section "the services"
 healthy
 sed -i.bak -e 's/^stf-api|running||0/stf-api|running|unhealthy|0/' -e 's/^stf-app|running||0/stf-app|running|starting|0/' \

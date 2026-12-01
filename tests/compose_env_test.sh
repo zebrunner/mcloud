@@ -26,7 +26,7 @@ awk -v secrets=" $(tr '\n' ' ' <<< "$SECRETS") STF_ZMQ_CURVE_SERVER_PUBLIC_KEY "
 
 # secrets_of_services: a line per service, `<service>: <the secrets it gets with a value, sorted>`
 secrets_of_services() {
-  (cd "$DIR" && docker compose --profile adb-relay --profile mdm --profile wireguard config --format json) |
+  (cd "$DIR" && docker compose --profile adb-relay --profile mdm --profile wireguard --profile acme config --format json) |
     python3 -c '
 import json, sys
 secrets = sys.argv[1].split()
@@ -49,6 +49,7 @@ while read -r service expected; do
   checked="${checked}${service} "
   check "${service} gets ${expected:-no secret}" "${service}: ${expected}" "$(grep "^${service}: \?" <<< "$output")"
 done << EOF2
+acme
 adb-relay
 mcloud-grid
 mcloud-mdm

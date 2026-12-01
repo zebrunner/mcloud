@@ -112,6 +112,10 @@ services:
       - ./configuration/stf-proxy/grid:/usr/share/nginx/html/grid:ro
       # the locations of the MDM (README.md#mdm), written by ./zebrunner.sh with MDM_ENABLED=true
       - ./configuration/stf-proxy/mdm:/etc/nginx/mdm:ro
+      # with ACME_ENABLED=true: nginx reads a new certificate of the service acme (README.md#acme)
+      - ./configuration/acme/ssl-reload.sh:/docker-entrypoint.d/90-ssl-reload.sh:ro
+    environment:
+      - ACME_ENABLED=${ACME_ENABLED:-false}
     ports:
       - "${STF_PORT}:80" # primary HTTP port
       # the grid of the nodes, the grid of the join string of ./zebrunner.sh node-invite: the registration of Appium only;
@@ -206,6 +210,51 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+    logging: *logging
+    restart: always
+  # the certificate of https from an ACME CA (Let's Encrypt by default): ./zebrunner.sh starts it with the profile acme
+  # when ACME_ENABLED of .env is true (README.md#acme)
+  acme:
+    image: "alpine:${TAG_ALPINE}"
+    container_name: acme
+    profiles: [acme]
+    # lego and openssl of the packages of alpine (apk checks their signatures), installed once per container; then the
+    # check of the certificate at the start and every ACME_CHECK_SECONDS
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        command -v lego > /dev/null && command -v openssl > /dev/null && command -v bash > /dev/null ||
+        apk add --no-cache --quiet bash lego openssl || exit 1;
+        exec bash /opt/acme/acme.sh
+    # the credentials of the DNS provider (e.g. AWS_ACCESS_KEY_ID of route53), the variables of lego: this service only
+    env_file:
+      - path: acme.env
+        required: false
+    environment:
+      - ACME_ENABLED=${ACME_ENABLED:-false}
+      - ACME_EMAIL=${ACME_EMAIL:-}
+      - ACME_DNS_PROVIDER=${ACME_DNS_PROVIDER:-}
+      - ACME_DOMAINS=${ACME_DOMAINS:-}
+      - ACME_SERVER=${ACME_SERVER:-}
+      - ACME_RENEW_DAYS=${ACME_RENEW_DAYS:-30}
+      - ACME_CHECK_SECONDS=${ACME_CHECK_SECONDS:-43200}
+      - ACME_RETRY_SECONDS=${ACME_RETRY_SECONDS:-3600}
+      - ACME_OPTIONS=${ACME_OPTIONS:-}
+      - STF_URL=${STF_URL}
+    volumes:
+      - ./configuration/acme:/opt/acme:ro
+      # the certificate of stf-proxy and mcloud-mdm-mqtt, the only folder it writes on the host
+      - ./configuration/stf-proxy/ssl:/ssl
+      # the account of lego with the CA
+      - "acme-data:/data"
+    healthcheck:
+      # the last check: the certificate is valid or a new one is installed; the first one may take minutes (DNS)
+      test: ["CMD", "grep", "-qx", "ok", "/run/acme-status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
     logging: *logging
     restart: always
   mcloud-grid:
@@ -575,6 +624,10 @@ services:
     volumes:
       - ./configuration/mdm/mqtt.conf:/etc/nginx/nginx.conf:ro
       - ./configuration/stf-proxy/ssl:/etc/nginx/ssl:ro
+      # with ACME_ENABLED=true: nginx reads a new certificate of the service acme (README.md#acme)
+      - ./configuration/acme/ssl-reload.sh:/docker-entrypoint.d/90-ssl-reload.sh:ro
+    environment:
+      - ACME_ENABLED=${ACME_ENABLED:-false}
     ports:
       - "${MDM_MQTT_PORT:-31443}:31443"
     networks: [mdm]
@@ -598,3 +651,5 @@ volumes:
   mcloud-mdm-postgres:
   mcloud-mdm-hmdm-work:
   mcloud-mdm-hmdm-config:
+  # the account of lego with the ACME CA (README.md#acme)
+  acme-data:
