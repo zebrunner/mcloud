@@ -297,7 +297,7 @@ shutdown() {
     fi
   fi
 
-  docker compose --profile adb-relay --profile mdm --profile wireguard down
+  docker compose --profile adb-relay --profile mdm --profile wireguard --profile acme down
   # the volumes of the project, the ones of the MDM with remove_mdm only
   local project
   local volume
@@ -328,8 +328,9 @@ shutdown() {
   # the copies of backup: the secrets of the settings (SECRET, the tokens, the keys of RethinkDB and of ZeroMQ)
   rm -f variables.env.bak .env.bak backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
     configuration/stf-proxy/nginx.conf.sha256.bak
-  # the certificate of https is the one of the user (README.md#https), it is kept with its copies; the archive of the
-  # database (backup/rethinkdb.tar.gz) too, the user removes it
+  # the certificate of https is the one of the user (README.md#https), it is kept with its copies, as acme.env, the
+  # credentials of the DNS provider of ACME (README.md#acme); the archive of the database (backup/rethinkdb.tar.gz)
+  # too, the user removes it
 }
 
 # start: starts the services, the first start runs the setup instead
@@ -355,9 +356,9 @@ start() {
   fi
   ensure_mock_admin_auth
   protect_files
-  # nginx of stf-proxy does not start without the certificate of https; the containers of another folder are not
-  # replaced
-  if ! check_certificate || ! check_other_deployment start; then
+  # nginx of stf-proxy does not start without the certificate of https: with ACME (README.md#acme) the service acme gets
+  # the first one; the containers of another folder are not replaced
+  if ! check_other_deployment start || ! check_acme || ! ensure_acme_certificate || ! check_certificate; then
     return 1
   fi
   # the WireGuard tunnel of the nodes (README.md#wireguard-tunnel-of-the-nodes): valid settings and the key of the server
@@ -435,7 +436,8 @@ start() {
   fi
   protect_files
   # adb-relay runs with ADB_RELAY=true only (README.md#remote-debug-through-the-adb-relay), the MDM with MDM_ENABLED=true,
-  # the WireGuard tunnel with NODES_WIREGUARD=true (README.md#wireguard-tunnel-of-the-nodes)
+  # the WireGuard tunnel with NODES_WIREGUARD=true (README.md#wireguard-tunnel-of-the-nodes), acme with ACME_ENABLED=true
+  # (README.md#acme)
   local profiles=()
   if [[ -n "$adb_relay" ]]; then
     profiles+=(--profile adb-relay)
@@ -445,6 +447,9 @@ start() {
   fi
   if [[ -n "$MDM_ON" ]]; then
     profiles+=(--profile mdm)
+  fi
+  if acme_on; then
+    profiles+=(--profile acme)
   fi
   docker compose "${profiles[@]+"${profiles[@]}"}" up -d || return
   # a running stf-proxy reads the changed configuration again (the file is written in place, its bind mount sees it)
@@ -479,7 +484,7 @@ stop() {
   if ! check_other_deployment stop; then
     return 1
   fi
-  docker compose --profile adb-relay --profile mdm --profile wireguard stop
+  docker compose --profile adb-relay --profile mdm --profile wireguard --profile acme stop
 }
 
 # down: stops and removes the containers, the data is kept
@@ -493,7 +498,7 @@ down() {
   if ! check_other_deployment down; then
     return 1
   fi
-  docker compose --profile adb-relay --profile mdm --profile wireguard down
+  docker compose --profile adb-relay --profile mdm --profile wireguard --profile acme down
 }
 
 # backup: copies the settings to *.bak and the database into backup/rethinkdb.tar.gz
@@ -512,6 +517,10 @@ backup() {
   # the secrets of the MDM (README.md#mdm); its databases are its volumes
   if [[ -f "$MDM_ENV" ]]; then
     cp "$MDM_ENV" "${MDM_ENV}.bak"
+  fi
+  # the credentials of the DNS provider of ACME (README.md#acme)
+  if [[ -f "$ACME_ENV" ]]; then
+    cp "$ACME_ENV" "${ACME_ENV}.bak"
   fi
   # the checksum of the configuration the setup wrote goes with it (nginx_conf_generated)
   if [[ -f configuration/stf-proxy/nginx.conf.sha256 ]]; then
@@ -651,6 +660,9 @@ restore() {
   cp configuration/stf-proxy/nginx.conf.bak configuration/stf-proxy/nginx.conf
   if [[ -f "${MDM_ENV}.bak" ]]; then
     cp "${MDM_ENV}.bak" "$MDM_ENV"
+  fi
+  if [[ -f "${ACME_ENV}.bak" ]]; then
+    cp "${ACME_ENV}.bak" "$ACME_ENV"
   fi
   if [[ -f configuration/stf-proxy/nginx.conf.sha256.bak ]]; then
     cp configuration/stf-proxy/nginx.conf.sha256.bak configuration/stf-proxy/nginx.conf.sha256
@@ -1215,7 +1227,7 @@ json_time() {
 
 # protect_files: the files the commands write belong to the owner of this folder, also after a sudo ./zebrunner.sh, and
 # the ones with secrets are readable for it only: variables.env, backup/settings.env, the key of the certificate, the
-# archive of the database and their backups (README.md#files-and-secrets)
+# credentials of the DNS provider of ACME, the archive of the database and their backups (README.md#files-and-secrets)
 protect_files() {
   local owner=""
   local file
@@ -1228,7 +1240,7 @@ protect_files() {
     configuration/adb-relay/stf-token "$WG_KEY_FILE" "$WG_TOKEN_FILE" configuration/stf-proxy/ssl/ssl.crt \
     configuration/stf-proxy/ssl/ssl.crt.bak grid.env configuration/stf-proxy/grid-auth.conf \
     configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/ssl/ssl.key.bak backup/rethinkdb.tar.gz \
-    "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}/server-mdm.conf" "${MDM_ENV_DIR}"/*.env; do
+    "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}/server-mdm.conf" "${MDM_ENV_DIR}"/*.env "$ACME_ENV" "${ACME_ENV}.bak"; do
     if [[ ! -f "$file" ]]; then
       continue
     fi
@@ -1237,7 +1249,7 @@ protect_files() {
     fi
     case "$file" in
     variables.env* | grid.env | */grid-auth.conf | backup/settings.env* | */ssl.key* | */stf-token | */private-key | backup/rethinkdb.tar.gz | \
-      mdm.env* | */server-mdm.conf | "${MDM_ENV_DIR}"/*.env)
+      mdm.env* | */server-mdm.conf | "${MDM_ENV_DIR}"/*.env | acme.env*)
       chmod 600 "$file" 2> /dev/null
       ;;
     esac
@@ -1278,6 +1290,15 @@ set_certificate() {
       ui_callout error "The certificate of Zebrunner CE (../nginx/ssl/ssl.crt and ssl.key) cannot be copied into ${dir}: make it readable for $(id -un) (README.md#troubleshooting)."
       return 1
     fi
+  fi
+  # ACME_ENABLED=true of the previous .env (README.md#acme): the service acme gets the certificate at the start, it
+  # replaces a missing one, one of another key and the self-signed pair of the repositories
+  if [[ "$ZBR_INSTALLER" -ne 1 && "$(acme_setting ACME_ENABLED)" == "true" ]] && ! acme_installer; then
+    if [[ -n "$(certificate_missing)" ]] || certificate_mismatch ||
+      [[ "$(file_sha256 "${dir}/ssl.key")" == "$SHARED_SSL_KEY_SHA256" ]]; then
+      ui_info "ACME_ENABLED=true of .env: the service acme gets the certificate of ${dir} at ./zebrunner.sh start (README.md#acme)."
+    fi
+    return 0
   fi
   missing="$(certificate_missing)"
   if [[ -n "$missing" ]]; then
@@ -2273,6 +2294,10 @@ source patch/doctor.sh
 source configuration/wireguard/network.sh
 # shellcheck source=patch/wireguard.sh
 source patch/wireguard.sh
+# shellcheck source=configuration/acme/domains.sh
+source configuration/acme/domains.sh
+# shellcheck source=patch/acme.sh
+source patch/acme.sh
 
 # Zebrunner CE runs the setup with ZBR_INSTALLER=1, the setup of its MCloud reads ZBR_INSTALLER of its settings too
 installer="${ZBR_INSTALLER:-0}"
