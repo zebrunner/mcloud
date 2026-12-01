@@ -13,6 +13,17 @@ mkdir -p "$SSL_DIR"
 # shellcheck source=../configuration/acme/acme.sh
 source configuration/acme/acme.sh
 
+# one_of <value> <candidates...>: the value when it is one of the candidates (the whole days of -checkend of a
+# certificate made in the same second are the days or one less, by the version of openssl)
+one_of() {
+  local value="$1"
+  shift
+  case " $* " in
+  *" ${value} "*) echo "$value" ;;
+  *) echo "'${value}' is not one of $*" ;;
+  esac
+}
+
 # certificate <dir> <days> <name...>: a self-signed certificate of the names valid for the days as ssl.crt of the dir,
 # its key ssl.key (a new one, or the one there with KEEP_KEY=1)
 certificate() {
@@ -169,18 +180,23 @@ check_not_contains "no key of lego" "--private-key" "$(calls lego)"
 check "the new pair" "" "$(renewal_reason)"
 check "no copy of the new key stays with lego" "" "$(ls "${DATA_DIR}/lego/certificates/"*.key 2> /dev/null)"
 
-check "the validity of the new certificate is kept" "89" "$(cat "${DATA_DIR}/validity-days")"
+validity="$(cat "${DATA_DIR}/validity-days")"
+check "the validity of the new certificate is kept" "$validity" "$(one_of "$validity" 89 90)"
 mkdir -p "${WORK}/short"
 certificate "${WORK}/short" 1 mcloud.example.com
-check "the days left of a certificate of a day" "0" "$(days_left "${WORK}/short/ssl.crt")"
+days="$(days_left "${WORK}/short/ssl.crt")"
+check "the days left of a certificate of a day" "$days" "$(one_of "$days" 0 1)"
 certificate "${WORK}/short" 45 mcloud.example.com
-check "the days left of a certificate of 45 days" "44" "$(days_left "${WORK}/short/ssl.crt")"
+days="$(days_left "${WORK}/short/ssl.crt")"
+check "the days left of a certificate of 45 days" "$days" "$(one_of "$days" 44 45)"
 # ACME_RENEW_DAYS not shorter than the validity: a third of it, no renewal at every check
 ACME_RENEW_DAYS=100
-check "ACME_RENEW_DAYS of the validity or longer: a third of it" "29" "$(renew_days)"
+check "ACME_RENEW_DAYS of the validity or longer: a third of it" "$((validity / 3))" "$(renew_days)"
 check "no renewal of a new certificate with a long ACME_RENEW_DAYS" "" "$(renewal_reason)"
 rm -f "${SSL_DIR}/ssl.crt"
-check_contains "a long ACME_RENEW_DAYS is reported" "ACME_RENEW_DAYS 100 is not shorter than the 89 days of the new certificate: it is renewed 29 days before its expiry instead" "$(obtain)"
+output="$(obtain)"
+validity="$(cat "${DATA_DIR}/validity-days")"
+check_contains "a long ACME_RENEW_DAYS is reported" "ACME_RENEW_DAYS 100 is not shorter than the ${validity} days of the new certificate: it is renewed $((validity / 3)) days before its expiry instead" "$output"
 ACME_RENEW_DAYS=30
 check "a shorter ACME_RENEW_DAYS as it is" "30" "$(renew_days)"
 check_not_contains "a shorter ACME_RENEW_DAYS is not reported" "is not shorter than" "$(rm -f "${SSL_DIR}/ssl.crt" && obtain)"
