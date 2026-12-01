@@ -25,6 +25,8 @@ stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
 # docker inspect of stf-proxy: running unless ${STUB_DIR}/proxy-down; docker exec: the ports of ${STUB_DIR}/unreachable fail
 [[ "$1" == "inspect" ]] && { [[ -f "${STUB_DIR}/proxy-down" ]] && echo false || echo true; }
 [[ "$1" == "exec" ]] && grep -qx "${*: -1}" "${STUB_DIR}/unreachable" 2> /dev/null && exit 1
+# docker run of age (the encrypted backup without age on the server): the input after a line of its own, not encrypted
+[[ "$1" == "run" && "$*" == *"exec age"* ]] && { echo age-container; cat; }
 # compose up of acme for the first certificate: the files of ${STUB_DIR}/acme-ssl are the certificate it gets
 [[ "$*" == *"--force-recreate acme"* && -d "${STUB_DIR}/acme-ssl" ]] && cp "${STUB_DIR}/acme-ssl/"* configuration/stf-proxy/ssl/
 # compose run of stf-migrate: the migration fails with ${STUB_DIR}/migrate-fails; stf token-add prints the token of
@@ -106,6 +108,23 @@ inode() {
 # value <file> <name>: the value of a variable of an env file of the copy
 value() {
   sed -n "s/^$2=//p" "${MCLOUD}/$1"
+}
+
+# files_of <folder>: the names of the files of a folder, sorted, on one line
+files_of() {
+  local file
+  for file in "$1"/* "$1"/.[!.]*; do
+    if [[ -e "$file" ]]; then
+      echo "${file##*/}"
+    fi
+  done | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
+}
+
+# set_env <name> <value>: the line of a setting of .env of the copy, written in place
+set_env() {
+  grep -v "^$1=" "${MCLOUD}/.env" > "${WORK}/env.tmp"
+  echo "$1=$2" >> "${WORK}/env.tmp"
+  cat "${WORK}/env.tmp" > "${MCLOUD}/.env"
 }
 
 # sha256_of <file>: the SHA-256 of a file, independent of the one of zebrunner.sh
@@ -1201,6 +1220,152 @@ check "backup without the checksum has none" "no" \
 zbr "$(answers "" "" "" "" "")" setup > /dev/null
 zbr "" backup > /dev/null
 
+section "encrypted backup"
+ENCRYPTED="${MCLOUD}/backup/encrypted"
+# age: the input after a line of its own, not encrypted; fails with ${WORK}/age-fails
+# shellcheck disable=SC2016
+stub age '(IFS="|"; echo "age|$*") >> "${STUB_DIR}/calls.log"
+[[ -f "${STUB_DIR}/age-fails" ]] && { cat > /dev/null; echo "age: error: failed" >&2; exit 1; }
+echo age-stub
+cat'
+check "the settings of the encrypted backup are in .env.original, empty by default" "BACKUP_AGE_RECIPIENTS= BACKUP_KEEP=7" \
+  "$(grep -E '^BACKUP_(AGE_RECIPIENTS|KEEP)=' "${REPO}/.env.original" | tr '\n' ' ' | sed 's/ $//')"
+check "the setup writes them" "BACKUP_AGE_RECIPIENTS= BACKUP_KEEP=7" \
+  "$(grep -E '^BACKUP_(AGE_RECIPIENTS|KEEP)=' "${MCLOUD}/.env" | tr '\n' ' ' | sed 's/ $//')"
+reset_calls
+output="$(zbr "" backup)"
+check "backup without BACKUP_AGE_RECIPIENTS succeeds" "0" "$?"
+check "backup without BACKUP_AGE_RECIPIENTS makes no encrypted archive" "no" "$([[ -e "$ENCRYPTED" ]] && echo yes || echo no)"
+check "backup without BACKUP_AGE_RECIPIENTS runs no age" "" "$(calls age)$(calls docker | grep 'exec age')"
+check_not_contains "backup without BACKUP_AGE_RECIPIENTS says nothing of it" "encrypted" "$output"
+check_contains "help backup explains the encrypted archive" "With BACKUP_AGE_RECIPIENTS of .env also all of them in one archive encrypted with age" \
+  "$(zbr "" help backup | tr '\n' ' ' | tr -s ' ')"
+
+AGE_KEY="age1$(printf 'q%.0s' $(seq 58))"
+SSH_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'k%.0s' $(seq 43))"
+set_env BACKUP_AGE_RECIPIENTS "'${AGE_KEY}, ${SSH_KEY}'"
+tar -czf "${MCLOUD}/backup/rethinkdb.tar.gz" -C "$WORK" data
+reset_calls
+output="$(zbr "" backup)"
+check "backup with BACKUP_AGE_RECIPIENTS succeeds" "0" "$?"
+name="$(files_of "$ENCRYPTED")"
+name="${name%% *}"
+check "backup makes one encrypted archive and its sha256" "${name} ${name}.sha256" "$(files_of "$ENCRYPTED")"
+host="$(hostname -s | LC_ALL=C tr -cd 'A-Za-z0-9-')"
+check "the archive is named by the host and the UTC time" "ok" \
+  "$([[ "$name" =~ ^mcloud-${host}-[0-9]{8}T[0-9]{6}Z\.tar\.age$ ]] && echo ok)"
+# shellcheck disable=SC2012 # one known folder, ls is the same on Linux and macOS
+check "the folder of the archives is for its owner only" "drwx------" "$(ls -ld "$ENCRYPTED" | cut -c1-10)"
+check "the archive is readable for its owner only" "-rw-------" "$(mode "backup/encrypted/${name}")"
+check "its sha256 is readable for its owner only" "-rw-------" "$(mode "backup/encrypted/${name}.sha256")"
+check "the sha256 of the archive, for sha256sum -c" "$(sha256_of "${ENCRYPTED}/${name}")  ${name}" "$(cat "${ENCRYPTED}/${name}.sha256")"
+check "age encrypts for every recipient" "-r|${AGE_KEY}|-r|${SSH_KEY}" "$(calls age)"
+check_contains "backup names the encrypted archive" "The encrypted backup: backup/encrypted/${name} and its .sha256, the newest 7 are kept" "$output"
+expected=""
+for file in .env.bak backup/rethinkdb.tar.gz backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
+  configuration/stf-proxy/nginx.conf.sha256.bak configuration/stf-proxy/ssl/ssl.crt.bak configuration/stf-proxy/ssl/ssl.key.bak \
+  variables.env.bak; do
+  if [[ -f "${MCLOUD}/${file}" ]]; then
+    expected="${expected} ${file}"
+  fi
+done
+check "the archive has the files of the backup with their paths in the folder" "${expected# }" \
+  "$(tail -c +10 "${ENCRYPTED}/${name}" | tar -tf - | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "no tar and no part of an archive stays on the disk" "" \
+  "$(cd "$MCLOUD" && find . \( -name '*.tar' -o -name '*.tmp' \) -print)"
+# the archive extracted into another folder, then restore of that folder
+RESTORED="${WORK}/restored"
+copy_repo "$RESTORED"
+tail -c +10 "${ENCRYPTED}/${name}" | tar -xf - -C "$RESTORED"
+check "the extracted backup is the one of the folder" "same" \
+  "$(cmp -s "${MCLOUD}/variables.env.bak" "${RESTORED}/variables.env.bak" && cmp -s "${MCLOUD}/backup/rethinkdb.tar.gz" "${RESTORED}/backup/rethinkdb.tar.gz" && echo same)"
+saved="$MCLOUD"
+MCLOUD="$RESTORED"
+zbr "" restore > /dev/null
+check "restore of the extracted backup succeeds" "0" "$?"
+check "restore of the extracted backup brings its settings" "same" \
+  "$(cmp -s "${saved}/variables.env.bak" "${RESTORED}/variables.env" && cmp -s "${saved}/.env.bak" "${RESTORED}/.env" && echo same)"
+MCLOUD="$saved"
+
+# without age on the server: the age of alpine in a container
+mv "${WORK}/bin/age" "${WORK}/age.stub"
+if [[ -x /usr/bin/age || -x /bin/age || -x /usr/sbin/age || -x /sbin/age ]]; then
+  skip_check "without age on the server, the one of alpine in a container" "the server has age"
+else
+  rm -rf "$ENCRYPTED"
+  reset_calls
+  zbr "" backup > /dev/null
+  check "backup with the age of a container succeeds" "0" "$?"
+  check_contains "without age on the server, the one of alpine in a container: stdin and stdout of age, apk prints to stderr" \
+    "run|--rm|-i|alpine:$(value .env TAG_ALPINE)|sh|-c|apk add --no-cache --quiet age >&2 || exit 1; exec age \"\$@\"|age|-r|${AGE_KEY}|-r|${SSH_KEY}" \
+    "$(calls docker)"
+  name="$(files_of "$ENCRYPTED")"
+  name="${name%% *}"
+  check "the archive of the container" "age-container" "$(head -n 1 "${ENCRYPTED}/${name}")"
+fi
+mv "${WORK}/age.stub" "${WORK}/bin/age"
+
+touch "${WORK}/age-fails"
+before="$(files_of "$ENCRYPTED")"
+output="$(zbr "" backup)"
+check "backup with a failed age fails" "1" "$?"
+check_contains "the failed age is reported" "is not made: tar or age failed" "$output"
+check "a failed age keeps the earlier archives and leaves no part" "$before" "$(files_of "$ENCRYPTED")"
+rm -f "${WORK}/age-fails"
+
+# BACKUP_KEEP: the newest archives by the time of their names, other files stay
+rm -rf "$ENCRYPTED"
+mkdir -p "$ENCRYPTED"
+for day in 01 02 03; do
+  touch "${ENCRYPTED}/mcloud-old-202001${day}T000000Z.tar.age" "${ENCRYPTED}/mcloud-old-202001${day}T000000Z.tar.age.sha256"
+done
+touch "${ENCRYPTED}/notes.txt"
+set_env BACKUP_KEEP 2
+zbr "" backup > /dev/null
+check "backup with BACKUP_KEEP succeeds" "0" "$?"
+check "BACKUP_KEEP: the newest archives and their sha256 are kept, other files stay" \
+  "mcloud-old-20200103T000000Z.tar.age mcloud-old-20200103T000000Z.tar.age.sha256 notes.txt" \
+  "$(files_of "$ENCRYPTED" | tr ' ' '\n' | grep -v "^mcloud-${host}-" | tr '\n' ' ' | sed 's/ $//')"
+check "BACKUP_KEEP: the new archive is kept" "2" "$(files_of "$ENCRYPTED" | tr ' ' '\n' | grep -c "^mcloud-${host}-")"
+
+# invalid settings: no encrypted archive, the backup itself is made
+set_env BACKUP_KEEP 7
+before="$(files_of "$ENCRYPTED")"
+for item in "age1notakey:BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an age recipient" \
+  "'${SSH_KEY} admin@example.com':has 'admin@example.com', not an age recipient (age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)" \
+  "'ssh-ed25519 AAAAnotakey':has 'ssh-ed25519 AAAAnotakey', not a public key of ssh-ed25519" \
+  "ssh-rsa:has 'ssh-rsa' without its key" \
+  "AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58)):has a private key of age (AGE-SECRET-KEY-...): remove it from the server"; do
+  set_env BACKUP_AGE_RECIPIENTS "${item%%:*}"
+  echo "SETTING=${item%%:*}" >> "${MCLOUD}/variables.env"
+  reset_calls
+  output="$(zbr "" backup)"
+  check "backup with BACKUP_AGE_RECIPIENTS=${item%%:*} fails" "1" "$?"
+  check_contains "backup with BACKUP_AGE_RECIPIENTS=${item%%:*} says why it made no encrypted archive" \
+    "The encrypted archive is not made: BACKUP_AGE_RECIPIENTS of .env" "$output"
+  check_contains "the invalid BACKUP_AGE_RECIPIENTS ${item%%:*} is reported" "${item#*:}" "$output"
+  check "the backup itself is made with BACKUP_AGE_RECIPIENTS=${item%%:*}" "same" \
+    "$(cmp -s "${MCLOUD}/variables.env" "${MCLOUD}/variables.env.bak" && echo same)"
+  check "no encrypted archive and no age with BACKUP_AGE_RECIPIENTS=${item%%:*}" "${before}:" "$(files_of "$ENCRYPTED"):$(calls age)"
+done
+check_not_contains "a private key of age is not shown" "QQQQ" "$output"
+set_env BACKUP_AGE_RECIPIENTS "$AGE_KEY"
+for keep in 0 -1 abc; do
+  set_env BACKUP_KEEP "$keep"
+  output="$(zbr "" backup)"
+  check "backup with BACKUP_KEEP=${keep} fails" "1" "$?"
+  check_contains "the invalid BACKUP_KEEP ${keep} is reported" "BACKUP_KEEP of .env is '${keep}', not a positive number" "$output"
+done
+check "no encrypted archive with an invalid BACKUP_KEEP" "$before" "$(files_of "$ENCRYPTED")"
+set_env BACKUP_KEEP ""
+zbr "" backup > /dev/null
+check "an empty BACKUP_KEEP is the default" "0" "$?"
+set_env BACKUP_KEEP 7
+set_env BACKUP_AGE_RECIPIENTS ""
+sed -i.tmp '/^SETTING=/d' "${MCLOUD}/variables.env" && rm -f "${MCLOUD}/variables.env.tmp"
+rm -rf "$ENCRYPTED" "${WORK}/bin/age"
+zbr "" backup > /dev/null
+
 section "nodes"
 # a deployment of https on a copy of its own; curl answers the STF API with ${WORK}/answer and ${WORK}/status
 ZBR_REPO="$MCLOUD"
@@ -1949,6 +2114,8 @@ for file in variables.env .env backup/settings.env configuration/stf-proxy/nginx
   check "the backup ${file}.bak is there before the shutdown" "yes" "$([[ -f "${MCLOUD}/${file}.bak" ]] && echo yes)"
 done
 touch "${MCLOUD}/backup/rethinkdb.tar.gz"
+mkdir -p "${MCLOUD}/backup/encrypted"
+touch "${MCLOUD}/backup/encrypted/mcloud-host-20261201T000000Z.tar.age"
 echo "AWS_ACCESS_KEY_ID=aws-key-id" > "${MCLOUD}/acme.env"
 cp "${MCLOUD}/acme.env" "${MCLOUD}/acme.env.bak"
 reset_calls
@@ -1984,6 +2151,8 @@ check "shutdown keeps the certificate of the user" "yes" "$([[ -f "${SSL}/ssl.cr
 check "shutdown keeps the copies of the certificate of the user" "yes" \
   "$([[ -f "${SSL}/ssl.crt.bak" && -f "${SSL}/ssl.key.bak" ]] && echo yes)"
 check "shutdown keeps the archive of the database" "yes" "$([[ -f "${MCLOUD}/backup/rethinkdb.tar.gz" ]] && echo yes)"
+check "shutdown keeps the encrypted archives" "yes" \
+  "$([[ -f "${MCLOUD}/backup/encrypted/mcloud-host-20261201T000000Z.tar.age" ]] && echo yes)"
 check "shutdown keeps acme.env of the user and its copy" "yes" \
   "$([[ -f "${MCLOUD}/acme.env" && -f "${MCLOUD}/acme.env.bak" ]] && echo yes)"
 check_contains "shutdown without settings" "Unable to erase as nothing is configured!" "$(zbr "" shutdown)"
