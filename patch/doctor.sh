@@ -295,7 +295,7 @@ doctor_settings() {
   fi
   private_files=""
   for file in variables.env grid.env backup/settings.env configuration/stf-proxy/ssl/ssl.key configuration/adb-relay/stf-token \
-    "$WG_KEY_FILE" "$WG_TOKEN_FILE"; do
+    "$WG_KEY_FILE" "$WG_TOKEN_FILE" "$ACME_ENV"; do
     mode="$(file_mode "$file")"
     if [[ -f "$file" && "$mode" =~ ^[0-7]*[0-7][1-7]$|^[0-7]*[1-7][0-7]$ ]]; then
       private_files="${private_files:+${private_files}, }${file} (${mode})"
@@ -309,20 +309,81 @@ doctor_settings() {
   fi
 }
 
+# doctor_acme: the settings of ACME of .env with ACME_ENABLED=true (README.md#acme)
+doctor_acme() {
+  local value problems line days
+  value="$(acme_setting ACME_ENABLED)"
+  case "$value" in
+  "" | false)
+    return 0
+    ;;
+  true) ;;
+  *)
+    doctor_warn "ACME_ENABLED of .env is '${value}', not true or false: the certificate is not renewed." \
+      "set it to true or false, then ./zebrunner.sh start (README.md#acme)"
+    return 0
+    ;;
+  esac
+  if acme_installer; then
+    ui_info "ACME_ENABLED=true of .env is not used in the MCloud of Zebrunner CE: its nginx in front has the certificate."
+    return 0
+  fi
+  if [[ "$(env_setting STF_URL)" != https://* ]]; then
+    doctor_warn "ACME_ENABLED=true of .env needs an https STF_URL: the service acme does not run." \
+      "./zebrunner.sh setup with https (README.md#acme)"
+    return 0
+  fi
+  problems="$(acme_settings_problems)"
+  if [[ -n "$problems" ]]; then
+    while IFS= read -r line; do
+      doctor_fail "ACME: ${line}." "set it in .env, then ./zebrunner.sh start (README.md#acme)"
+    done <<< "$problems"
+    return 0
+  fi
+  days="$(acme_setting ACME_RENEW_DAYS)"
+  doctor_ok "ACME: the service acme renews the certificate of $(acme_names) from $(acme_server) with the DNS-01 challenge of $(acme_setting ACME_DNS_PROVIDER), ${days:-30} days before its expiry"
+  if [[ ! -f "$ACME_ENV" ]]; then
+    doctor_warn "${ACME_ENV} is missing: the DNS provider gets no credentials but the ones of the environment of acme (e.g. an IAM role of the instance)." \
+      "put the variables of lego of the DNS provider there, an empty file for none (README.md#acme)"
+  fi
+}
+
 # doctor_tls: the certificate of stf-proxy for https: there, its key, the shared pair of Zebrunner CE, its expiry and
-# its host
+# its host; the settings of ACME
 doctor_tls() {
   local dir="configuration/stf-proxy/ssl"
-  local missing host end check subject issuer
+  local missing host end check subject issuer renew
+  local warn_days="$DOCTOR_CERT_DAYS"
+  local acme=""
   ui_section "TLS" "" "$dir"
+  doctor_acme
+  if acme_on && [[ -z "$(acme_settings_problems)" ]]; then
+    acme=1
+    # acme renews it ACME_RENEW_DAYS before its expiry, a check every 12 hours: a day later it failed; never more than
+    # the days without ACME (an ACME_RENEW_DAYS of the validity or longer is a third of it in acme)
+    warn_days="$(acme_setting ACME_RENEW_DAYS)"
+    warn_days=$((${warn_days:-30} - 1))
+    if ((warn_days > DOCTOR_CERT_DAYS)); then
+      warn_days="$DOCTOR_CERT_DAYS"
+    fi
+  fi
+  renew="renew it into ${dir}/ssl.crt and ssl.key, then ./zebrunner.sh restart (README.md#https)"
+  if [[ -n "$acme" ]]; then
+    renew="docker logs acme: the service acme renews it (README.md#acme)"
+  fi
   if ! grep -q '^[[:space:]]*ssl_certificate[[:space:]]' configuration/stf-proxy/nginx.conf 2> /dev/null; then
     ui_info "stf-proxy serves http: no certificate."
     return 0
   fi
   missing="$(certificate_missing)"
   if [[ -n "$missing" ]]; then
-    doctor_fail "stf-proxy serves https and its certificate is missing: ${missing}; it does not start." \
-      "put the certificate (PEM) of the host of STF_URL into ${dir}/ssl.crt and its key into ${dir}/ssl.key, then ./zebrunner.sh start (README.md#https)"
+    if [[ -n "$acme" ]]; then
+      doctor_fail "stf-proxy serves https and its certificate is missing: ${missing}; it does not start." \
+        "./zebrunner.sh start: the service acme gets it, docker logs acme tells why it did not (README.md#acme)"
+    else
+      doctor_fail "stf-proxy serves https and its certificate is missing: ${missing}; it does not start." \
+        "put the certificate (PEM) of the host of STF_URL into ${dir}/ssl.crt and its key into ${dir}/ssl.key, then ./zebrunner.sh start (README.md#https)"
+    fi
     return 0
   fi
   if [[ "$(file_sha256 "${dir}/ssl.crt")" == "$SHARED_SSL_CRT_SHA256" || "$(file_sha256 "${dir}/ssl.key")" == "$SHARED_SSL_KEY_SHA256" ]]; then
@@ -340,11 +401,14 @@ doctor_tls() {
   fi
   end="$(openssl x509 -noout -enddate -in "${dir}/ssl.crt" 2> /dev/null | sed 's/^notAfter=//')"
   if ! openssl x509 -noout -checkend 0 -in "${dir}/ssl.crt" > /dev/null 2>&1; then
-    doctor_fail "The certificate expired on ${end}: the browsers, the tests and the nodes refuse it." \
-      "renew it into ${dir}/ssl.crt and ssl.key, then ./zebrunner.sh restart; the nodes of a self-signed one get its pin with a new invite (README.md#https)"
-  elif ! openssl x509 -noout -checkend $((DOCTOR_CERT_DAYS * 86400)) -in "${dir}/ssl.crt" > /dev/null 2>&1; then
-    doctor_warn "The certificate expires on ${end}, within ${DOCTOR_CERT_DAYS} days." \
-      "renew it into ${dir}/ssl.crt and ssl.key, then ./zebrunner.sh restart (README.md#https)"
+    if [[ -n "$acme" ]]; then
+      doctor_fail "The certificate expired on ${end}: the browsers, the tests and the nodes refuse it." "$renew"
+    else
+      doctor_fail "The certificate expired on ${end}: the browsers, the tests and the nodes refuse it." \
+        "renew it into ${dir}/ssl.crt and ssl.key, then ./zebrunner.sh restart; the nodes of a self-signed one get its pin with a new invite (README.md#https)"
+    fi
+  elif ! openssl x509 -noout -checkend $((warn_days * 86400)) -in "${dir}/ssl.crt" > /dev/null 2>&1; then
+    doctor_warn "The certificate expires on ${end}, within ${warn_days} days." "$renew"
   else
     doctor_ok "The certificate is valid until ${end}"
   fi
@@ -398,6 +462,9 @@ doctor_services() {
   if wg_on; then
     profiles+=(--profile wireguard)
   fi
+  if acme_on; then
+    profiles+=(--profile acme)
+  fi
   if ! services="$(docker compose "${profiles[@]+"${profiles[@]}"}" config --services 2>&1)"; then
     doctor_fail "docker compose does not read docker-compose.yml: $(head -n 1 <<< "$services")" "./zebrunner.sh setup, then ./zebrunner.sh start"
     return 1
@@ -443,6 +510,10 @@ doctor_services() {
         # the healthcheck of the grid: the hub answers in time and registers the nodes; docker does not restart it
         doctor_fail "mcloud-grid is unhealthy: the hub does not answer in time or does not register the nodes." \
           "docker logs ${name} (HEALTH, NODE REGISTRATION), then docker restart ${name}: docker does not restart an unhealthy service"
+      elif [[ "$service" == "acme" ]]; then
+        # the last check of acme failed: the current certificate stays until it expires
+        doctor_fail "acme got no new certificate at its last check, it tries again every hour: the current one stays until it expires." \
+          "docker logs ${name}: the settings of ACME of .env, the credentials of ${ACME_ENV} and their rights on the DNS zone (README.md#acme)"
       else
         doctor_fail "${service} is unhealthy." "docker logs ${name}"
       fi

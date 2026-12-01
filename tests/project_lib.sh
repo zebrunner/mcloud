@@ -78,7 +78,7 @@ compose_secrets() {
   sed -e 's/^STF_TOKEN=.*/STF_TOKEN=admin-token/' -e 's/^GRID_AUTH_SECRET=.*/GRID_AUTH_SECRET=grid-secret/' \
     -e 's/^LDAP_BIND_CREDENTIALS=.*/LDAP_BIND_CREDENTIALS=ldap-password/' \
     -e 's|^NODES_WG_PRIVATE_KEY=.*|NODES_WG_PRIVATE_KEY=wg-private-key|' "${REPO}/variables.env.original" > "${dir}/variables.env"
-  (cd "$dir" && docker compose --profile mdm --profile adb-relay --profile wireguard config --format json 2> /dev/null) | python3 -c '
+  (cd "$dir" && docker compose --profile mdm --profile adb-relay --profile wireguard --profile acme config --format json 2> /dev/null) | python3 -c '
 import json, sys
 for name, service in sorted(json.load(sys.stdin)["services"].items()):
     for key, value in sorted((service.get("environment") or {}).items()):
