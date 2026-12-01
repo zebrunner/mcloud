@@ -30,7 +30,7 @@ context="${HMDM_ENTRYPOINT_CONTEXT:-/usr/local/tomcat/conf/Catalina/localhost}"
 tomcat="${HMDM_ENTRYPOINT_TOMCAT:-/usr/local/tomcat}"
 sql="${HMDM_ENTRYPOINT_SQL:-/opt/hmdm/templates/sql}"
 sums="${HMDM_SHA256_FILE:-/hmdm.sha256}"
-: "${HMDM_URL:?the URL of the web application of Headwind MDM, e.g. https://h-mdm.com/files/hmdm-5.41.1-os.war}"
+: "${HMDM_URL:?the URL of the web application of Headwind MDM, e.g. https://h-mdm.com/files/hmdm-5.41.4-os.war}"
 if test "${FORCE_RECONFIGURE:-false}" = "true"; then
   echo "hmdm-entrypoint: FORCE_RECONFIGURE=true is not supported: the image would fetch again without the check of ${sums}" >&2
   exit 1
