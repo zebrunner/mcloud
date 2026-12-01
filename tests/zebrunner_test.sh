@@ -1796,6 +1796,16 @@ compose|--profile|acme|up|-d|--force-recreate|acme
 compose|--profile|acme|up|-d" "$(docker_calls | grep -v -e '^inspect|' -e '^logs|')"
 check_contains "the certificate of acme is reported" "The certificate of mcloud.example.com from ACME" "$output"
 rm -rf "${WORK}/acme-ssl"
+# the self-signed pair of the repositories (its key is public) is no certificate for start: acme replaces it first
+cp "${ACME_SSL}/ssl.crt" "${WORK}/acme.crt"
+cp "${REPO}/tests/fixtures/shared-ssl.crt" "${ACME_SSL}/ssl.crt"
+reset_calls
+zbr_env=(ACME_WAIT_SECONDS=1)
+zbr "" start > /dev/null
+zbr_env=()
+check_contains "the shared self-signed certificate: acme gets a new one first" "compose|--profile|acme|up|-d|--force-recreate|acme" \
+  "$(docker_calls)"
+cp "${WORK}/acme.crt" "${ACME_SSL}/ssl.crt"
 
 # ACME gives no certificate with http, in Zebrunner CE and with an invalid ACME_ENABLED: acme does not run
 acme_set STF_URL http://mcloud.example.com:443
@@ -1835,6 +1845,16 @@ reset_calls
 zbr "" start > /dev/null
 check "ACME off again starts no acme" "network|inspect|infra
 compose|up|-d" "$(docker_calls)"
+# the container acme of an earlier start (docker ps of the stub prints ${STUB_DIR}/project-dir) is removed without ACME:
+# its settings would still replace the certificate of the user
+echo acme > "${WORK}/project-dir"
+reset_calls
+output="$(zbr "" start)"
+rm -f "${WORK}/project-dir"
+check "ACME off removes the container acme of an earlier start" "network|inspect|infra
+compose|--profile|acme|rm|-sf|acme
+compose|up|-d" "$(docker_calls)"
+check_contains "the removal of acme is reported" "ACME is off: the service acme of an earlier start is removed" "$output"
 
 section "stf-proxy"
 conf="$(cat "${MCLOUD}/configuration/stf-proxy/nginx.conf")"

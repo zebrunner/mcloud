@@ -169,6 +169,22 @@ check_not_contains "no key of lego" "--private-key" "$(calls lego)"
 check "the new pair" "" "$(renewal_reason)"
 check "no copy of the new key stays with lego" "" "$(ls "${DATA_DIR}/lego/certificates/"*.key 2> /dev/null)"
 
+check "the validity of the new certificate is kept" "89" "$(cat "${DATA_DIR}/validity-days")"
+mkdir -p "${WORK}/short"
+certificate "${WORK}/short" 1 mcloud.example.com
+check "the days left of a certificate of a day" "0" "$(days_left "${WORK}/short/ssl.crt")"
+certificate "${WORK}/short" 45 mcloud.example.com
+check "the days left of a certificate of 45 days" "44" "$(days_left "${WORK}/short/ssl.crt")"
+# ACME_RENEW_DAYS not shorter than the validity: a third of it, no renewal at every check
+ACME_RENEW_DAYS=100
+check "ACME_RENEW_DAYS of the validity or longer: a third of it" "29" "$(renew_days)"
+check "no renewal of a new certificate with a long ACME_RENEW_DAYS" "" "$(renewal_reason)"
+rm -f "${SSL_DIR}/ssl.crt"
+check_contains "a long ACME_RENEW_DAYS is reported" "ACME_RENEW_DAYS 100 is not shorter than the 89 days of the new certificate: it is renewed 29 days before its expiry instead" "$(obtain)"
+ACME_RENEW_DAYS=30
+check "a shorter ACME_RENEW_DAYS as it is" "30" "$(renew_days)"
+check_not_contains "a shorter ACME_RENEW_DAYS is not reported" "is not shorter than" "$(rm -f "${SSL_DIR}/ssl.crt" && obtain)"
+
 ACME_DOMAINS="*.example.com,mcloud.example.com"
 output="$(obtain)"
 check "a wildcard first" "0" "$?"

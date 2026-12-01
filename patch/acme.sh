@@ -80,10 +80,26 @@ check_acme() {
   fi
 }
 
-# acme_certificate_ready: the certificate of stf-proxy is there, of its key and not expired: stf-proxy starts with it
+# acme_certificate_ready: the certificate of stf-proxy is there, of its key, not the self-signed pair of the repositories
+# (its key is public) and not expired: stf-proxy starts with it
 acme_certificate_ready() {
+  local dir="configuration/stf-proxy/ssl"
   [[ -z "$(certificate_missing)" ]] && ! certificate_mismatch &&
-    { ! command -v openssl > /dev/null 2>&1 || openssl x509 -noout -checkend 0 -in configuration/stf-proxy/ssl/ssl.crt > /dev/null 2>&1; }
+    [[ "$(file_sha256 "${dir}/ssl.crt")" != "$SHARED_SSL_CRT_SHA256" && "$(file_sha256 "${dir}/ssl.key")" != "$SHARED_SSL_KEY_SHA256" ]] &&
+    { ! command -v openssl > /dev/null 2>&1 || openssl x509 -noout -checkend 0 -in "${dir}/ssl.crt" > /dev/null 2>&1; }
+}
+
+# remove_acme_off: without ACME (ACME_ENABLED is not true, http, Zebrunner CE) the container acme of an earlier start
+# is removed: with the settings it was made with it would still replace the certificate of the user
+remove_acme_off() {
+  if acme_on; then
+    return 0
+  fi
+  if [[ "$(docker ps -aq --filter "label=com.docker.compose.project=$(compose_project)" \
+    --filter "label=com.docker.compose.service=acme" --format '{{.Names}}' 2> /dev/null)" == "acme" ]]; then
+    docker compose --profile acme rm -sf acme > /dev/null 2>&1
+    ui_info "ACME is off: the service acme of an earlier start is removed, the certificate is the one of the user (README.md#acme)."
+  fi
 }
 
 # acme_wait <seconds>: waits for the certificate of the service acme; fails after the seconds or when the service does
