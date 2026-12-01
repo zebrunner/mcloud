@@ -359,9 +359,13 @@ doctor_tls() {
   doctor_acme
   if acme_on && [[ -z "$(acme_settings_problems)" ]]; then
     acme=1
-    # acme renews it ACME_RENEW_DAYS before its expiry, a check every 12 hours: a day later it failed
+    # acme renews it ACME_RENEW_DAYS before its expiry, a check every 12 hours: a day later it failed; never more than
+    # the days without ACME (an ACME_RENEW_DAYS of the validity or longer is a third of it in acme)
     warn_days="$(acme_setting ACME_RENEW_DAYS)"
     warn_days=$((${warn_days:-30} - 1))
+    if ((warn_days > DOCTOR_CERT_DAYS)); then
+      warn_days="$DOCTOR_CERT_DAYS"
+    fi
   fi
   renew="renew it into ${dir}/ssl.crt and ssl.key, then ./zebrunner.sh restart (README.md#https)"
   if [[ -n "$acme" ]]; then

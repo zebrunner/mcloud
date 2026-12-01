@@ -361,6 +361,7 @@ start() {
   if ! check_other_deployment start || ! check_acme || ! ensure_acme_certificate || ! check_certificate; then
     return 1
   fi
+  remove_acme_off
   # the WireGuard tunnel of the nodes (README.md#wireguard-tunnel-of-the-nodes): valid settings and the key of the server
   if ! check_wireguard || ! ensure_wg_key; then
     return 1

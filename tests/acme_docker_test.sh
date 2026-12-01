@@ -99,6 +99,12 @@ log_has() {
   docker logs "$1" 2>&1 | grep -qF "$2"
 }
 
+# expiring: ssl.crt replaced by a self-signed certificate of mcloud.test with its key, valid for 10 days: acme renews it
+expiring() {
+  openssl req -x509 -key "${SSL}/ssl.key" -days 10 -subj /CN=mcloud.test -addext subjectAltName=DNS:mcloud.test \
+    -out "${WORK}/expiring.crt" 2> /dev/null && cp "${WORK}/expiring.crt" "${SSL}/ssl.crt"
+}
+
 # file_owner <file>: the uid:gid of a file
 file_owner() {
   stat -c '%u:%g' "$1" 2> /dev/null || stat -f '%u:%g' "$1"
@@ -110,8 +116,24 @@ if [[ -n "$network_created" ]]; then
 fi
 run_check "the DNS server of Pebble starts" docker run -d --name acme-test-dns --network infra "$PEBBLE_DNS" \
   -defaultIPv4 "" -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -doh ""
+# one profile of 90 days, as the certificates of Let's Encrypt (Pebble may give a short-lived one otherwise)
+cat > "${WORK}/pebble.json" << 'JSON'
+{
+  "pebble": {
+    "listenAddress": "0.0.0.0:14000",
+    "managementListenAddress": "0.0.0.0:15000",
+    "certificate": "test/certs/localhost/cert.pem",
+    "privateKey": "test/certs/localhost/key.pem",
+    "httpPort": 5002,
+    "tlsPort": 5001,
+    "externalAccountBindingRequired": false,
+    "profiles": {"default": {"description": "90 days", "validityPeriod": 7776000}}
+  }
+}
+JSON
 run_check "Pebble starts" docker run -d --name acme-test-pebble --network infra --network-alias pebble \
-  -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_AUTHZREUSE=0 "$PEBBLE" -dnsserver acme-test-dns:8053
+  -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_AUTHZREUSE=0 -v "${WORK}/pebble.json:/pebble.json:ro" "$PEBBLE" \
+  -config /pebble.json -dnsserver acme-test-dns:8053
 
 # the copy: https on mcloud.test, the exec provider of lego writes the TXT record into the DNS server of Pebble; the
 # certificate of Pebble is of localhost, lego skips its check (a test option of ACME_OPTIONS)
@@ -186,21 +208,25 @@ check_contains "the reload of the certificate with ACME" "is checked every 1 sec
 check_not_contains "no reload without ACME" "is checked every" "$(docker logs acme-test-nginx-off 2>&1)"
 
 section "a renewal"
-# every check renews with ACME_RENEW_DAYS longer than the 90 days of the certificates of Pebble
-set_env ACME_RENEW_DAYS 100
-run_check "acme with a renewal of every certificate" up_acme
-run_check "acme renews the certificate" wait_for 180 new_serial "$first"
+expiring
+expired_serial="$(serial "${SSL}/ssl.crt")"
+run_check "acme renews a certificate within ACME_RENEW_DAYS" wait_for 180 new_serial "$expired_serial"
 check "the renewal keeps the key" "$key" "$(openssl pkey -pubout -in "${SSL}/ssl.key")"
 run_check "the renewal says so" wait_for 30 log_has acme "The new certificate keeps the key of ssl.key."
-set_env ACME_RENEW_DAYS 30
-run_check "acme with the renewal 30 days before" up_acme
-run_check "a valid certificate is kept" wait_for 60 log_has acme "The certificate of mcloud.test is valid until"
+run_check "a valid certificate is kept" wait_for 30 log_has acme "The certificate of mcloud.test is valid until"
 second="$(serial "${SSL}/ssl.crt")"
+check "the validity of the certificates of the CA" "89" "$(docker exec acme cat /data/validity-days)"
 run_check "nginx serves the new certificate without a restart" wait_for 30 serves 18443 "$second"
 run_check "nginx tells about its reload" wait_for 10 log_has acme-test-nginx "nginx is reloaded"
 check "nginx without ACME keeps the certificate it read" "$first" "$(served 18444)"
+# ACME_RENEW_DAYS longer than the 90 days of the certificates of Pebble: a third of them instead, no renewal every check
+set_env ACME_RENEW_DAYS 100
+run_check "acme with ACME_RENEW_DAYS longer than the certificates" up_acme
+run_check "acme keeps the certificate" wait_for 60 log_has acme "The certificate of mcloud.test is valid until"
 sleep 12
-check "no renewal of a valid certificate" "$second" "$(serial "${SSL}/ssl.crt")"
+check "no renewal at every check" "$second" "$(serial "${SSL}/ssl.crt")"
+set_env ACME_RENEW_DAYS 30
+run_check "acme with the renewal 30 days before" up_acme
 
 section "a pair nginx refuses"
 cp "${SSL}/ssl.key" "${WORK}/ssl.key"
@@ -211,14 +237,15 @@ cp "${WORK}/ssl.key" "${SSL}/ssl.key"
 
 section "a failed renewal"
 docker stop acme-test-dns > /dev/null
-set_env ACME_RENEW_DAYS 100
+expiring
+expired_serial="$(serial "${SSL}/ssl.crt")"
 run_check "acme without the DNS server" up_acme
 run_check "a failed renewal is the status of acme" wait_for 180 status_is fail
 check_contains "a failed renewal is logged" "No new certificate of mcloud.test" "$(docker logs acme 2>&1)"
-check "a failed renewal keeps the certificate" "$second" "$(serial "${SSL}/ssl.crt")"
+check "a failed renewal keeps the certificate" "$expired_serial" "$(serial "${SSL}/ssl.crt")"
 check "a failed renewal keeps the key" "$key" "$(openssl pkey -pubout -in "${SSL}/ssl.key")"
 docker start acme-test-dns > /dev/null
-run_check "the next try renews it" wait_for 120 new_serial "$second"
+run_check "the next try renews it" wait_for 120 new_serial "$expired_serial"
 
 section "invalid settings"
 set_env ACME_EMAIL ""

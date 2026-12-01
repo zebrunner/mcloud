@@ -95,6 +95,43 @@ end_date() {
   openssl x509 -noout -enddate -in "$1" 2> /dev/null | sed 's/^notAfter=//'
 }
 
+# days_left <crt>: the whole days a certificate is still valid (0 for an expired one), by -checkend of openssl: no date
+# parsing, the same in busybox and macOS
+days_left() {
+  local low=0
+  local high=4000
+  local middle
+  if ! openssl x509 -noout -checkend 0 -in "$1" > /dev/null 2>&1; then
+    echo 0
+    return 0
+  fi
+  while ((low < high)); do
+    middle=$(((low + high + 1) / 2))
+    if openssl x509 -noout -checkend $((middle * 86400)) -in "$1" > /dev/null 2>&1; then
+      low="$middle"
+    else
+      high=$((middle - 1))
+    fi
+  done
+  echo "$low"
+}
+
+# renew_days: the days before the expiry a certificate is renewed: ACME_RENEW_DAYS, but a third of the validity of the
+# last new certificate of the CA (${DATA_DIR}/validity-days) when it is not shorter than that validity: every check would
+# renew it and the CA limits the certificates of a name
+renew_days() {
+  local days validity
+  days="$(seconds "${ACME_RENEW_DAYS:-}" 30)"
+  validity="$(cat "${DATA_DIR}/validity-days" 2> /dev/null)"
+  if [[ "$validity" =~ ^[1-9][0-9]*$ ]] && ((days >= validity)); then
+    days=$((validity / 3))
+    if ((days < 1)); then
+      days=1
+    fi
+  fi
+  echo "$days"
+}
+
 # renewal_reason: why the certificate of stf-proxy needs a new one, empty when it does not
 renewal_reason() {
   local crt="${SSL_DIR}/ssl.crt"
@@ -117,8 +154,8 @@ renewal_reason() {
     echo "it is not of ${missing}"
     return 0
   fi
-  if ! openssl x509 -noout -checkend $(($(seconds "${ACME_RENEW_DAYS:-}" 30) * 86400)) -in "$crt" > /dev/null 2>&1; then
-    echo "it expires on $(end_date "$crt"), within $(seconds "${ACME_RENEW_DAYS:-}" 30) days"
+  if ! openssl x509 -noout -checkend $(($(renew_days) * 86400)) -in "$crt" > /dev/null 2>&1; then
+    echo "it expires on $(end_date "$crt"), within $(renew_days) days"
   fi
 }
 
@@ -206,6 +243,11 @@ obtain() {
   elif install_pair "$crt" "$key"; then
     # one copy of the key: the one of stf-proxy
     rm -rf "$work" "${lego_dir}/certificates/${name}.key"
+    # the validity of the certificates of the CA: ACME_RENEW_DAYS not shorter than it would renew at every check
+    days_left "${SSL_DIR}/ssl.crt" > "${DATA_DIR}/validity-days"
+    if [[ "$(renew_days)" != "$(seconds "${ACME_RENEW_DAYS:-}" 30)" ]]; then
+      log "WARN" "ACME_RENEW_DAYS ${ACME_RENEW_DAYS} is not shorter than the $(cat "${DATA_DIR}/validity-days") days of the new certificate: it is renewed $(renew_days) days before its expiry instead, set a shorter ACME_RENEW_DAYS in .env (README.md#acme)."
+    fi
     return 0
   fi
   rm -rf "$work" "${lego_dir}/certificates/${name}.key"
