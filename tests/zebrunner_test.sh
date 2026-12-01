@@ -25,6 +25,8 @@ stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
 # docker inspect of stf-proxy: running unless ${STUB_DIR}/proxy-down; docker exec: the ports of ${STUB_DIR}/unreachable fail
 [[ "$1" == "inspect" ]] && { [[ -f "${STUB_DIR}/proxy-down" ]] && echo false || echo true; }
 [[ "$1" == "exec" ]] && grep -qx "${*: -1}" "${STUB_DIR}/unreachable" 2> /dev/null && exit 1
+# compose up of acme for the first certificate: the files of ${STUB_DIR}/acme-ssl are the certificate it gets
+[[ "$*" == *"--force-recreate acme"* && -d "${STUB_DIR}/acme-ssl" ]] && cp "${STUB_DIR}/acme-ssl/"* configuration/stf-proxy/ssl/
 # compose run of stf-migrate: the migration fails with ${STUB_DIR}/migrate-fails; stf token-add prints the token of
 # ${STUB_DIR}/new-token, without it the STF image has no such command
 if [[ "$1 $2" == "compose run" ]]; then
@@ -1113,19 +1115,19 @@ section "stop, down, restart"
 # with the profiles of adb-relay, the MDM and wireguard: they stop and go also when they were turned off after their start
 reset_calls
 zbr "" stop > /dev/null
-check "stop" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|stop" "$(docker_calls)"
+check "stop" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|stop" "$(docker_calls)"
 reset_calls
 zbr "" down > /dev/null
-check "down" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down" "$(docker_calls)"
+check "down" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down" "$(docker_calls)"
 reset_calls
 zbr "" restart > /dev/null
-check "restart" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down
+check "restart" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down
 network|inspect|infra
 compose|up|-d" "$(docker_calls)"
 sed -i.orig "s/^ADB_RELAY=.*/ADB_RELAY=true/" "${MCLOUD}/.env"
 reset_calls
 zbr "" restart > /dev/null
-check "restart with adb-relay" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down
+check "restart with adb-relay" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down
 network|inspect|infra
 compose|--profile|adb-relay|up|-d" "$(docker_calls)"
 sed -i.orig "s/^ADB_RELAY=.*/ADB_RELAY=false/" "${MCLOUD}/.env"
@@ -1182,10 +1184,10 @@ tar -czf "${MCLOUD}/backup/rethinkdb.tar.gz" -C "$WORK" data
 reset_calls
 zbr "" restore > /dev/null
 check "restore brings variables.env back" "same" "$(cmp -s "${MCLOUD}/variables.env" "${MCLOUD}/variables.env.bak" && echo same)"
-check_contains "restore stops the services first" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|stop" "$(docker_calls | head -1)"
+check_contains "restore stops the services first" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|stop" "$(docker_calls | head -1)"
 check_contains "restore extracts the database" "tar -xzvf /var/backup/rethinkdb.tar.gz" "$(calls docker)"
 check_contains "restore extracts with the image of RethinkDB" "rethinkdb:${tag}|bash" "$(calls docker)"
-check "restore removes the containers at the end" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down" "$(calls docker | tail -1)"
+check "restore removes the containers at the end" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down" "$(calls docker | tail -1)"
 check "restore brings the checksum of nginx.conf back" "same" \
   "$(cmp -s "${MCLOUD}/configuration/stf-proxy/nginx.conf.sha256" "${MCLOUD}/configuration/stf-proxy/nginx.conf.sha256.bak" && echo same)"
 # a backup without the checksum (of an earlier MCloud): restore removes the one of the later setup
@@ -1713,6 +1715,127 @@ check "start adds the private key to a variables.env of an earlier MCloud" "yes"
 wg_setting NODES_WIREGUARD false
 zbr "" start > /dev/null
 
+section "ACME"
+# the certificate of the copy of this section (MCLOUD of the section nodes)
+ACME_SSL="${MCLOUD}/configuration/stf-proxy/ssl"
+# acme_set <name> <value>: a setting of ACME in .env
+acme_set() {
+  sed -i.orig "s|^$1=.*|$1=$2|" "${MCLOUD}/.env"
+}
+check "ACME is off by default" "false:30" "$(value .env ACME_ENABLED):$(value .env ACME_RENEW_DAYS)"
+reset_calls
+zbr "" start > /dev/null
+check "start without ACME starts no acme" "network|inspect|infra
+compose|up|-d" "$(docker_calls)"
+if docker compose version > /dev/null 2>&1; then
+  check "acme runs with its profile only" "acme" \
+    "$(cd "$MCLOUD" && comm -13 <(docker compose config --services | sort) <(docker compose --profile acme config --services | sort))"
+  check "stf-proxy and mcloud-mdm-mqtt reload a new certificate with ACME only" "false false" \
+    "$(compose_json 's["stf-proxy"]["environment"]["ACME_ENABLED"] + " " + s["mcloud-mdm-mqtt"]["environment"]["ACME_ENABLED"]' --profile mdm)"
+  check "acme writes the folder of the certificate only on the host" "${MCLOUD}/configuration/stf-proxy/ssl" \
+    "$(compose_json '" ".join(v["source"] for v in s["acme"]["volumes"] if v["type"] == "bind" and not v.get("read_only"))' --profile acme)"
+fi
+
+acme_set ACME_ENABLED true
+reset_calls
+output="$(zbr "" start)"
+check "ACME without its settings fails start" "1" "$?"
+check_contains "an empty ACME_EMAIL is reported" "the settings of ACME of .env are not valid: ACME_EMAIL '' is not an email address" "$output"
+check_contains "an empty ACME_DNS_PROVIDER is reported" "ACME_DNS_PROVIDER '' is not the code of a DNS provider of lego" "$output"
+check "ACME without its settings starts nothing" "" "$(docker_calls | grep '^compose')"
+acme_set ACME_EMAIL admin@example.com
+acme_set ACME_DNS_PROVIDER route53
+reset_calls
+output="$(zbr "" start)"
+check "start with ACME and a valid certificate" "0" "$?"
+check "the certificate is renewed in the background: start starts the profile acme" "network|inspect|infra
+compose|--profile|acme|up|-d" "$(docker_calls)"
+check_contains "a missing acme.env is reported" "acme.env is missing: the DNS provider route53 of the service acme gets no credentials" "$output"
+printf 'AWS_ACCESS_KEY_ID=aws-key-id\nAWS_SECRET_ACCESS_KEY=aws-secret-value\n' > "${MCLOUD}/acme.env"
+chmod 644 "${MCLOUD}/acme.env"
+output="$(zbr "" start)"
+check_not_contains "acme.env is there" "acme.env is missing" "$output"
+check "start makes acme.env readable for its owner only" "-rw-------" "$(mode acme.env)"
+check_not_contains "the credentials of the DNS provider are no argument of a command" "aws-secret-value" "$(cat "${WORK}/calls.log")"
+acme_set ACME_DOMAINS 203.0.113.10
+output="$(zbr "" start)"
+check "an address as a name of the certificate fails start" "1" "$?"
+check_contains "an address as a name is reported" "'203.0.113.10' is not a DNS name a public CA certifies" "$output"
+acme_set ACME_DOMAINS "*.example.com,mcloud.example.com"
+check "a wildcard is a name of the certificate" "0" "$(
+  zbr "" start > /dev/null
+  echo "$?"
+)"
+acme_set ACME_DOMAINS ""
+acme_set ACME_RENEW_DAYS soon
+check_contains "an invalid ACME_RENEW_DAYS is reported" "ACME_RENEW_DAYS 'soon' is not a number of days" "$(zbr "" start)"
+acme_set ACME_RENEW_DAYS 30
+
+# the first certificate: start waits for the one of acme, it starts nothing without it
+mv "${ACME_SSL}/ssl.crt" "${WORK}/acme.crt"
+mv "${ACME_SSL}/ssl.key" "${WORK}/acme.key"
+reset_calls
+zbr_env=(ACME_WAIT_SECONDS=2)
+output="$(zbr "" start)"
+status=$?
+zbr_env=()
+check "start without the certificate of acme fails" "1" "$status"
+check "start gets the first certificate from acme, then starts nothing without it" "network|inspect|infra
+compose|--profile|acme|up|-d|--force-recreate|acme" "$(docker_calls | grep -v -e '^inspect|' -e '^logs|')"
+check_contains "start tells where the certificate comes from" \
+  "the service acme gets the one of mcloud.example.com from https://acme-v02.api.letsencrypt.org/directory with the DNS-01 challenge of route53" "$output"
+check_contains "the missing certificate of acme is explained" "the service acme got no certificate (its log is above, docker logs acme)" "$output"
+mkdir -p "${WORK}/acme-ssl"
+cp "${WORK}/acme.crt" "${WORK}/acme-ssl/ssl.crt"
+cp "${WORK}/acme.key" "${WORK}/acme-ssl/ssl.key"
+reset_calls
+output="$(zbr "" start)"
+check "start with the first certificate of acme" "0" "$?"
+check "start waits for the certificate of acme, then starts the services" "network|inspect|infra
+compose|--profile|acme|up|-d|--force-recreate|acme
+compose|--profile|acme|up|-d" "$(docker_calls | grep -v -e '^inspect|' -e '^logs|')"
+check_contains "the certificate of acme is reported" "The certificate of mcloud.example.com from ACME" "$output"
+rm -rf "${WORK}/acme-ssl"
+
+# ACME gives no certificate with http, in Zebrunner CE and with an invalid ACME_ENABLED: acme does not run
+acme_set STF_URL http://mcloud.example.com:443
+reset_calls
+output="$(zbr "" start)"
+check_contains "ACME with http is reported" "ACME_ENABLED=true of .env needs an https STF_URL, the service acme does not run" "$output"
+check_not_contains "ACME with http starts no acme" "acme" "$(docker_calls)"
+acme_set STF_URL https://mcloud.example.com:443
+zbr_env=(ZBR_INSTALLER=1)
+reset_calls
+output="$(zbr "" start)"
+zbr_env=()
+check_contains "ACME in Zebrunner CE is reported" "ACME_ENABLED=true of .env is not used in the MCloud of Zebrunner CE" "$output"
+check_not_contains "ACME in Zebrunner CE starts no acme" "acme" "$(docker_calls)"
+acme_set ACME_ENABLED yes
+reset_calls
+output="$(zbr "" start)"
+check_contains "an invalid ACME_ENABLED is reported" "ACME_ENABLED of .env is 'yes', not true or false: the certificate is not renewed" "$output"
+check_not_contains "an invalid ACME_ENABLED starts no acme" "acme" "$(docker_calls)"
+acme_set ACME_ENABLED true
+
+# the setup keeps the settings of ACME and goes on without a certificate: acme gets it at the start
+mv "${ACME_SSL}/ssl.crt" "${ACME_SSL}/ssl.key" "$WORK/"
+output="$(zbr "$(answers "" "" "" "" "")" setup)"
+check "setup with ACME without a certificate" "0" "$?"
+check_not_contains "setup with ACME does not ask for a certificate" "https needs the certificate" "$output"
+check_contains "setup with ACME tells that acme gets the certificate" \
+  "ACME_ENABLED=true of .env: the service acme gets the certificate of configuration/stf-proxy/ssl at ./zebrunner.sh start" "$output"
+check "setup keeps the settings of ACME" "true:admin@example.com:route53" \
+  "$(value .env ACME_ENABLED):$(value .env ACME_EMAIL):$(value .env ACME_DNS_PROVIDER)"
+mv "${WORK}/ssl.crt" "${WORK}/ssl.key" "$ACME_SSL/"
+zbr "" backup > /dev/null
+check "backup copies acme.env" "same" "$(cmp -s "${MCLOUD}/acme.env" "${MCLOUD}/acme.env.bak" && echo same)"
+check "the backup acme.env.bak is readable for its owner only" "-rw-------" "$(mode acme.env.bak)"
+acme_set ACME_ENABLED false
+reset_calls
+zbr "" start > /dev/null
+check "ACME off again starts no acme" "network|inspect|infra
+compose|up|-d" "$(docker_calls)"
+
 section "stf-proxy"
 conf="$(cat "${MCLOUD}/configuration/stf-proxy/nginx.conf")"
 # block <start>: the lines of a block of the nginx configuration from its first line to its end
@@ -1806,6 +1929,8 @@ for file in variables.env .env backup/settings.env configuration/stf-proxy/nginx
   check "the backup ${file}.bak is there before the shutdown" "yes" "$([[ -f "${MCLOUD}/${file}.bak" ]] && echo yes)"
 done
 touch "${MCLOUD}/backup/rethinkdb.tar.gz"
+echo "AWS_ACCESS_KEY_ID=aws-key-id" > "${MCLOUD}/acme.env"
+cp "${MCLOUD}/acme.env" "${MCLOUD}/acme.env.bak"
 reset_calls
 zbr_env=(SHUTDOWN_CONFIRMED=1)
 output="$(zbr "" shutdown --help)"
@@ -1823,7 +1948,7 @@ zbr_env=(SHUTDOWN_CONFIRMED=1)
 zbr "" shutdown > /dev/null
 zbr_env=()
 rm -f "${WORK}/volumes"
-check "shutdown removes the services and the volumes of the project" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|down
+check "shutdown removes the services and the volumes of the project" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|down
 volume|rm|mcloud_stf-db-volume
 volume|rm|mcloud_stf-temp-volume" "$(docker_calls | grep -v -e '^volume|inspect|' -e '^volume|ls|')"
 for file in .env variables.env grid.env backup/settings.env configuration/stf-proxy/nginx.conf configuration/adb-relay/stf-token \
@@ -1839,6 +1964,8 @@ check "shutdown keeps the certificate of the user" "yes" "$([[ -f "${SSL}/ssl.cr
 check "shutdown keeps the copies of the certificate of the user" "yes" \
   "$([[ -f "${SSL}/ssl.crt.bak" && -f "${SSL}/ssl.key.bak" ]] && echo yes)"
 check "shutdown keeps the archive of the database" "yes" "$([[ -f "${MCLOUD}/backup/rethinkdb.tar.gz" ]] && echo yes)"
+check "shutdown keeps acme.env of the user and its copy" "yes" \
+  "$([[ -f "${MCLOUD}/acme.env" && -f "${MCLOUD}/acme.env.bak" ]] && echo yes)"
 check_contains "shutdown without settings" "Unable to erase as nothing is configured!" "$(zbr "" shutdown)"
 
 finish

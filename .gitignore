@@ -35,6 +35,10 @@ configuration/mdm/mqtt.conf
 configuration/stf-proxy/htpasswd/
 configuration/stf-proxy/ssl/ssl.crt
 configuration/stf-proxy/ssl/ssl.key
+# the credentials of the DNS provider of the service acme and the pair it writes before the rename (README.md#acme)
+acme.env
+acme.env.*
+configuration/stf-proxy/ssl/.ssl.*
 # the copies of the files of a deployment kept by hand (variables.env.pre-upgrade, .env.20261117, ...): their secrets
 .env.*
 !.env.original
