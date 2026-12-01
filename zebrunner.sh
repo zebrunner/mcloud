@@ -330,7 +330,7 @@ shutdown() {
     configuration/stf-proxy/nginx.conf.sha256.bak
   # the certificate of https is the one of the user (README.md#https), it is kept with its copies, as acme.env, the
   # credentials of the DNS provider of ACME (README.md#acme); the archive of the database (backup/rethinkdb.tar.gz)
-  # too, the user removes it
+  # and the encrypted archives of backup/encrypted (README.md#encrypted-backup) too, the user removes them
 }
 
 # start: starts the services, the first start runs the setup instead
@@ -502,7 +502,8 @@ down() {
   docker compose --profile adb-relay --profile mdm --profile wireguard --profile acme down
 }
 
-# backup: copies the settings to *.bak and the database into backup/rethinkdb.tar.gz
+# backup: copies the settings to *.bak and the database into backup/rethinkdb.tar.gz; with BACKUP_AGE_RECIPIENTS of
+# .env also the encrypted archive of them (backup_encrypted)
 backup() {
   if [[ -f .disabled ]]; then
     exit 0
@@ -558,6 +559,12 @@ backup() {
     ui_callout error "The database was not archived into backup/rethinkdb.tar.gz."
   fi
   backup_mdm || status=1
+  # the encrypted archive of a complete backup only (README.md#encrypted-backup)
+  if [[ "$status" -eq 0 ]]; then
+    backup_encrypted || status=1
+  elif backup_encrypted_on; then
+    ui_info "The encrypted archive is not made: the backup is not complete."
+  fi
   protect_files
   return "$status"
 }
@@ -1228,7 +1235,8 @@ json_time() {
 
 # protect_files: the files the commands write belong to the owner of this folder, also after a sudo ./zebrunner.sh, and
 # the ones with secrets are readable for it only: variables.env, backup/settings.env, the key of the certificate, the
-# credentials of the DNS provider of ACME, the archive of the database and their backups (README.md#files-and-secrets)
+# credentials of the DNS provider of ACME, the archive of the database, their backups and the encrypted archives
+# (README.md#files-and-secrets)
 protect_files() {
   local owner=""
   local file
@@ -1241,7 +1249,8 @@ protect_files() {
     configuration/adb-relay/stf-token "$WG_KEY_FILE" "$WG_TOKEN_FILE" configuration/stf-proxy/ssl/ssl.crt \
     configuration/stf-proxy/ssl/ssl.crt.bak grid.env configuration/stf-proxy/grid-auth.conf \
     configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/ssl/ssl.key.bak backup/rethinkdb.tar.gz \
-    "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}/server-mdm.conf" "${MDM_ENV_DIR}"/*.env "$ACME_ENV" "${ACME_ENV}.bak"; do
+    "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}/server-mdm.conf" "${MDM_ENV_DIR}"/*.env "$ACME_ENV" "${ACME_ENV}.bak" \
+    "${BACKUP_ENCRYPTED_DIR}"/*; do
     if [[ ! -f "$file" ]]; then
       continue
     fi
@@ -1250,11 +1259,17 @@ protect_files() {
     fi
     case "$file" in
     variables.env* | grid.env | */grid-auth.conf | backup/settings.env* | */ssl.key* | */stf-token | */private-key | backup/rethinkdb.tar.gz | \
-      mdm.env* | */server-mdm.conf | "${MDM_ENV_DIR}"/*.env | acme.env*)
+      mdm.env* | */server-mdm.conf | "${MDM_ENV_DIR}"/*.env | acme.env* | "${BACKUP_ENCRYPTED_DIR}"/*)
       chmod 600 "$file" 2> /dev/null
       ;;
     esac
   done
+  if [[ -d "$BACKUP_ENCRYPTED_DIR" ]]; then
+    if [[ -n "$owner" ]]; then
+      chown "$owner" "$BACKUP_ENCRYPTED_DIR"
+    fi
+    chmod 700 "$BACKUP_ENCRYPTED_DIR" 2> /dev/null
+  fi
 }
 
 # The SHA-256 of the self-signed certificate and key the repositories of MCloud and Zebrunner CE had: the key is public
@@ -2101,12 +2116,12 @@ command_help() {
   shutdown)
     ui_usage "./zebrunner.sh shutdown"
     echo
-    ui_paragraph "Removes the containers, the data and the settings with their backup copies (*.bak) after a confirmation; it cannot be undone. The certificate of configuration/stf-proxy/ssl and the archives of backup/ stay. The MDM (its volumes, mdm.env) only after a question of its own, the enrolled devices are lost without it; MDM_SHUTDOWN_CONFIRMED=1 removes it without the question, SHUTDOWN_CONFIRMED=1 keeps it."
+    ui_paragraph "Removes the containers, the data and the settings with their backup copies (*.bak) after a confirmation; it cannot be undone. The certificate of configuration/stf-proxy/ssl and the archives of backup/ (also the encrypted ones of backup/encrypted) stay. The MDM (its volumes, mdm.env) only after a question of its own, the enrolled devices are lost without it; MDM_SHUTDOWN_CONFIRMED=1 removes it without the question, SHUTDOWN_CONFIRMED=1 keeps it."
     ;;
   backup)
     ui_usage "./zebrunner.sh backup"
     echo
-    ui_paragraph "Copies the settings to *.bak, the database to backup/rethinkdb.tar.gz and the volumes of the MDM to backup/mdm-<volume>.tar.gz. The database, the STF units and the MDM are stopped for the copy (the UI and the devices are unavailable meanwhile) and started again."
+    ui_paragraph "Copies the settings to *.bak, the database to backup/rethinkdb.tar.gz and the volumes of the MDM to backup/mdm-<volume>.tar.gz. The database, the STF units and the MDM are stopped for the copy (the UI and the devices are unavailable meanwhile) and started again. With BACKUP_AGE_RECIPIENTS of .env also all of them in one archive encrypted with age, backup/encrypted/mcloud-<host>-<UTC time>.tar.age with its .sha256, for a copy off the server; the newest BACKUP_KEEP (7) are kept (README.md#encrypted-backup)."
     ;;
   restore)
     ui_usage "./zebrunner.sh restore"
@@ -2299,6 +2314,8 @@ source patch/wireguard.sh
 source configuration/acme/domains.sh
 # shellcheck source=patch/acme.sh
 source patch/acme.sh
+# shellcheck source=patch/backup.sh
+source patch/backup.sh
 
 # Zebrunner CE runs the setup with ZBR_INSTALLER=1, the setup of its MCloud reads ZBR_INSTALLER of its settings too
 installer="${ZBR_INSTALLER:-0}"
