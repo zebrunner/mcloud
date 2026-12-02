@@ -41,11 +41,14 @@ sha256() {
   fi
 }
 
-# shared_sum <path>[#block]: the SHA-256 of a shared file, or of the shared block of a file (the marker lines included)
+# shared_sum <path>[#block]: the SHA-256 of a shared file, or of the shared block of a file (the marker lines included;
+# in Markdown they are link reference definitions, a `#` line is a heading there)
 shared_sum() {
   local file="${1%#block}"
   [[ -f "$file" ]] || return 0
-  if [[ "$1" == *"#block" ]]; then
+  if [[ "$1" == *".md#block" ]]; then
+    sed -n '/^\[\/\/\]: <> (>>> mcloud-conventions/,/^\[\/\/\]: <> (<<< mcloud-conventions/p' "$file" | sha256
+  elif [[ "$1" == *"#block" ]]; then
     sed -n '/^# >>> mcloud-conventions/,/^# <<< mcloud-conventions/p' "$file" | sha256
   else
     sha256 < "$file"
