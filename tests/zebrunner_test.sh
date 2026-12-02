@@ -16,6 +16,19 @@ copy_repo "$MCLOUD"
 stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
 [[ "$1 $2" == "network inspect" && "$NO_NETWORK" == "1" ]] && exit 1
 [[ "$1 $2" == "compose ps" ]] && cat "${STUB_DIR}/running" 2> /dev/null
+# the images of compose config --images: the lines of ${STUB_DIR}/images, the ones of ${STUB_DIR}/local are on the server;
+# docker pull: refused for the rate while ${STUB_DIR}/rate-limited has lines (one taken per pull), not found for the
+# images of ${STUB_DIR}/missing
+[[ "$1" == "compose" && "$*" == *"config --images"* ]] && cat "${STUB_DIR}/images" 2> /dev/null
+[[ "$1 $2" == "image inspect" ]] && { grep -qx "$3" "${STUB_DIR}/local" 2> /dev/null || exit 1; }
+if [[ "$1" == "pull" ]]; then
+  grep -qx "${*: -1}" "${STUB_DIR}/missing" 2> /dev/null && { echo "manifest unknown" >&2; exit 1; }
+  if [[ -s "${STUB_DIR}/rate-limited" ]]; then
+    sed -i.orig 1d "${STUB_DIR}/rate-limited"
+    echo "toomanyrequests: Rate exceeded" >&2
+    exit 1
+  fi
+fi
 # the volume of the database exists with ${STUB_DIR}/db-volume; docker ps: the folder of ${STUB_DIR}/project-dir runs it
 # the volumes of the MDM: the ones of ${STUB_DIR}/volumes (one per line, docker volume ls lists them)
 [[ "$1 $2" == "volume inspect" && "$3" == *_mcloud-mdm-* ]] && { grep -qx "$3" "${STUB_DIR}/volumes" 2> /dev/null || exit 1; }
@@ -61,7 +74,7 @@ printf "\n%s" "$(cat "$status" 2> /dev/null || echo 000)"'
 # docker_calls: the calls of docker but the check of the containers of another folder (docker ps) and the creation of
 # STF_TOKEN (compose run, see token_calls)
 docker_calls() {
-  calls docker | grep -v -e '^ps|' -e '^compose|run|'
+  calls docker | grep -v -e '^ps|' -e '^compose|run|' -e '^compose|.*config|--images' -e '^image|inspect|' -e '^pull|'
 }
 
 # token_calls: the calls of docker that create STF_TOKEN
@@ -644,6 +657,38 @@ fi
 if docker compose version > /dev/null 2>&1; then
   check "stf-api gets no AGENT_HOSTS" "" "$(cd "$MCLOUD" && docker compose config 2> /dev/null | grep AGENT_HOSTS)"
 fi
+
+section "pull of the images"
+# pulls: the images docker pull got, one line each
+pulls() {
+  calls docker | sed -n 's/^pull|-q|//p'
+}
+# sleep: at once, the calls logged (the stub body is expanded when the stub runs)
+# shellcheck disable=SC2016
+stub sleep '(IFS="|"; echo "sleep|$*") >> "${STUB_DIR}/calls.log"'
+printf '%s\n' registry.example/a:1 registry.example/b:1 registry.example/c:1 registry.example/a:1 > "${WORK}/images"
+echo registry.example/b:1 > "${WORK}/local"
+printf 'x\nx\n' > "${WORK}/rate-limited"
+reset_calls
+output="$(zbr "" start)"
+check "start pulls the missing images one at a time, a pull refused for the rate again" \
+  "registry.example/a:1 registry.example/a:1 registry.example/a:1 registry.example/c:1" "$(pulls | paste -s -d ' ' -)"
+check_contains "the rate of the registry is told" "The registry limits the rate of the pulls: registry.example/a:1 again in 15 s (1/4)" \
+  "$(tr '\n' ' ' <<< "$output" | tr -s ' ')"
+check "the pulls go before compose up" "up" "$(calls docker | grep -e '^pull|' -e '|up|' | tail -1 | grep -o up)"
+printf 'x\nx\nx\nx\nx\n' > "${WORK}/rate-limited"
+reset_calls
+zbr "" start > /dev/null
+check "a pull refused for the rate is tried 4 times, then compose up" "4 up" \
+  "$(pulls | grep -c 'registry.example/a:1') $(calls docker | grep -o '|up|' | tr -d '|')"
+# 3 refusals of a:1 before its last try, the fifth one for c:1
+check "15 s between the pulls refused for the rate" "15 15 15 15" "$(calls sleep | paste -s -d ' ' -)"
+rm -f "${WORK}/rate-limited"
+echo registry.example/c:1 > "${WORK}/missing"
+reset_calls
+zbr "" start > /dev/null
+check "another failure of a pull is not tried again" "1" "$(pulls | grep -c 'registry.example/c:1')"
+rm -f "${WORK}/images" "${WORK}/local" "${WORK}/missing" "${WORK}/bin/sleep"
 
 section "adb relay"
 # relay_setting <name> <value>: a setting of the auto mode of adb-relay in .env
