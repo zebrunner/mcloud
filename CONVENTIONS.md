@@ -53,6 +53,7 @@ This file is the same in all of them: a change of a convention is made in every 
 | `.gitignore`, `.dockerignore` | what git and the docker build context skip |
 | `.hadolint.yaml`, `.shellcheckrc`, `.yamllint`, `.pymarkdown` | the configuration of the linters |
 | `README.md` | the user documentation of the image |
+| `AGENTS.md` | the instructions for the AI coding agents, see [Shared files](#shared-files) |
 | `CONVENTIONS.md` | this file |
 | `.mcloud-conventions` | the checksums of the shared files, written by the sync of mcloud-conventions |
 | `LICENSE` | the Apache License 2.0, see [License](#license) |
@@ -62,7 +63,8 @@ This file is the same in all of them: a change of a convention is made in every 
 The shared files live in [mcloud-conventions](https://github.com/zebrunner/mcloud-conventions) and are changed there only:
 
 - the whole files, the same in every repository: `CONVENTIONS.md`, `LICENSE`, `.shellcheckrc`, `.pymarkdown`, `tests/lib.sh`, `tests/lint.sh`; in the images of shell scripts also the debug mode `util/debug.sh` and the logger `util/logger.sh` (`files/util/` in appium) with their tests `tests/debug_test.sh` and `tests/logger_test.sh`; in mcloud and mcloud-agent also `patch/curve_keygen.py`, the CURVE keys of STF, `patch/ui.sh`, the [terminal output](#terminal-output), and `patch/completion.sh`, the [completion](#completion);
-- the shared blocks of `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt` and `Makefile`: the lines between `# >>> mcloud-conventions` and `# <<< mcloud-conventions`, the other lines are the project part.
+- the shared blocks of `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt` and `Makefile`: the lines between `# >>> mcloud-conventions` and `# <<< mcloud-conventions`, the other lines are the project part;
+- the shared block of `AGENTS.md`, the rules of the AI coding agents: the lines between `[//]: <> (>>> mcloud-conventions)` and `[//]: <> (<<< mcloud-conventions)` (link reference definitions, a `#` line is a heading in Markdown), the other lines are the project part: the title and the sections after the block, what the agents need to know of the repository.
 
 A merge into mcloud-conventions syncs them: its workflow opens (or updates) the pull request `mcloud-conventions-sync` into `develop` of every repository it changes, which is reviewed and merged like any other one. The sync also writes `.mcloud-conventions`, the checksums of the shared files and blocks, and `make lint` fails when one of them is changed in the repository.
 
@@ -403,7 +405,7 @@ The rules above are the same for every repository; these ones come from the kind
 
 ## New repository checklist
 
-1. Create `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt` and `Makefile` with the markers of the shared block and the project part.
+1. Create `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt`, `Makefile` and `AGENTS.md` with the markers of the shared block and the project part.
 2. Add the repository to `sync/targets.yml` of mcloud-conventions: its sync brings the [shared files](#shared-files) and `.mcloud-conventions`.
 3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` and `private-values` jobs of the reusable workflows (with the secret `MCLOUD_PRIVATE_PATTERNS`) and the other jobs; for an image `VERSION` and the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions).
 4. Write `tests/<subject>_test.sh` for the scripts of the image and `tests/image_test.sh` for the image.
