@@ -20,7 +20,7 @@
 # /hmdm.sha256. The values must not contain |.
 set -eu
 
-: "${HMDM_PUBLIC_URL:?the public URL of Headwind MDM the agents reach, e.g. https://demo-mdm.zebrunner.farm}"
+: "${HMDM_PUBLIC_URL:?the public URL of Headwind MDM the agents reach, e.g. https://mdm.example.com}"
 : "${SHARED_SECRET:?the shared secret of the agents}"
 : "${SQL_PASS:?the password of the database}"
 : "${HMDM_MQTT_ADMIN_PASSWORD:?the password of the admin of the MQTT broker of Headwind MDM, 16+ letters and digits}"

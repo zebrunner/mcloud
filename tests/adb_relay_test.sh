@@ -14,7 +14,7 @@ PRETTY='{
     {
       "serial": "emulator-5554",
       "label": "lab-1",
-      "address": "192.168.30.2",
+      "address": "192.168.77.2",
       "connectPort": 7405,
       "present": true
     },
@@ -27,8 +27,8 @@ PRETTY='{
   ]
 }'
 # an answer on one line, a device without connectPort
-COMPACT="$(printf '%s' '{"success":true,"devices":[{"serial":"a","label":"lab-1","address":"192.168.30.2",' \
-  '"connectPort":7420},{"serial":"b","label":"lab-3","address":"192.168.30.3","connectPort":null}]}')"
+COMPACT="$(printf '%s' '{"success":true,"devices":[{"serial":"a","label":"lab-1","address":"192.168.77.2",' \
+  '"connectPort":7420},{"serial":"b","label":"lab-3","address":"192.168.77.3","connectPort":null}]}')"
 
 # device <serial> <label> <address> <connectPort>: a line of devices_of_json
 device() {
@@ -36,10 +36,10 @@ device() {
 }
 
 section "devices of the STF API"
-check "a pretty-printed answer: the device lines, the escapes of JSON" "emulator-5554|lab-1|192.168.30.2|7405
+check "a pretty-printed answer: the device lines, the escapes of JSON" "emulator-5554|lab-1|192.168.77.2|7405
 R58M_x|lab_2|agent1.lan|7461" "$(devices_of_json <<< "$PRETTY")"
-check "an answer on one line" "a|lab-1|192.168.30.2|7420
-b|lab-3|192.168.30.3|null" "$(devices_of_json <<< "$COMPACT")"
+check "an answer on one line" "a|lab-1|192.168.77.2|7420
+b|lab-3|192.168.77.3|null" "$(devices_of_json <<< "$COMPACT")"
 check "no device" "0:" "$(
   devices="$(devices_of_json <<< '{"success":true,"devices":[]}')"
   echo "$?:${devices}"
@@ -62,10 +62,10 @@ check "a separator in the address is escaped" "x|n|10.0.0.1%7C7400|7401" \
   "$(devices_of_json <<< '{"devices":[{"serial":"x","label":"n","address":"10.0.0.1|7400","connectPort":7401}]}')"
 
 section "what the relay does"
-check "the registered address of the node and connectPort" "relay|7405|192.168.30.2|emulator-5554|lab-1
+check "the registered address of the node and connectPort" "relay|7405|192.168.77.2|emulator-5554|lab-1
 relay|7461|agent1.lan|R58M_x|lab_2" "$(devices_of_json <<< "$PRETTY" | relay_devices 1024 65535 "")"
-check "a device without connectPort is skipped" "relay|7420|192.168.30.2|a|lab-1
-skip||192.168.30.3|b|lab-3|no remote debug port in STF" "$(devices_of_json <<< "$COMPACT" | relay_devices 1024 65535 "")"
+check "a device without connectPort is skipped" "relay|7420|192.168.77.2|a|lab-1
+skip||192.168.77.3|b|lab-3|no remote debug port in STF" "$(devices_of_json <<< "$COMPACT" | relay_devices 1024 65535 "")"
 for address in 127.0.0.1 0.0.0.0 169.254.169.254 224.0.0.1 255.255.255.255 localhost a.localhost 10.0.0.256 1.2.3 \
   "a b" -x.lan 10.0.0.1%7C7400; do
   check "the address '${address}' is not relayed to" \
@@ -73,67 +73,67 @@ for address in 127.0.0.1 0.0.0.0 169.254.169.254 224.0.0.1 255.255.255.255 local
     "$(device x n "$address" 7401 | relay_devices 1024 65535 "")"
 done
 check "a host name of the node" "relay|7401|node-1.lan|x|n" "$(device x n node-1.lan 7401 | relay_devices 1024 65535 "")"
-check "the ports of ADB_RELAY_PORTS only" "relay|7400|192.168.30.2|first|n
-relay|7499|192.168.30.2|last|n
-skip|7500|192.168.30.2|out|n|the port is not in ADB_RELAY_PORTS 7400-7499
-skip|7399|192.168.30.2|below|n|the port is not in ADB_RELAY_PORTS 7400-7499" "$(
+check "the ports of ADB_RELAY_PORTS only" "relay|7400|192.168.77.2|first|n
+relay|7499|192.168.77.2|last|n
+skip|7500|192.168.77.2|out|n|the port is not in ADB_RELAY_PORTS 7400-7499
+skip|7399|192.168.77.2|below|n|the port is not in ADB_RELAY_PORTS 7400-7499" "$(
   {
-    device first n 192.168.30.2 7400
-    device last n 192.168.30.2 7499
-    device out n 192.168.30.2 7500
-    device below n 192.168.30.2 7399
+    device first n 192.168.77.2 7400
+    device last n 192.168.77.2 7499
+    device out n 192.168.77.2 7500
+    device below n 192.168.77.2 7399
   } | relay_devices 7400 7499 ""
 )"
 check "the ports of MCloud are skipped" \
-  "skip|8082|192.168.30.2|stf|n|the port is one of MCloud
-skip|7404|192.168.30.2|single|n|the port is one of MCloud
-skip|7465|192.168.30.3|range|n|the port is one of MCloud
-relay|7471|192.168.30.3|free|n" "$(
+  "skip|8082|192.168.77.2|stf|n|the port is one of MCloud
+skip|7404|192.168.77.2|single|n|the port is one of MCloud
+skip|7465|192.168.77.3|range|n|the port is one of MCloud
+relay|7471|192.168.77.3|free|n" "$(
     {
-      device stf n 192.168.30.2 8082
-      device single n 192.168.30.2 7404
-      device range n 192.168.30.3 7465
-      device free n 192.168.30.3 7471
+      device stf n 192.168.77.2 8082
+      device single n 192.168.77.2 7404
+      device range n 192.168.77.3 7465
+      device free n 192.168.77.3 7471
     } | relay_devices 1024 65535 "8082 4446 7404 7460-7469"
   )"
 conflict="the port is the one of the device a of the node n1, relayed instead: change connect_port of mcloud-agent of\
  one of them"
-check "a port of two devices: the first by the node and the serial is relayed" "relay|7405|192.168.30.2|a|n1
-relay|7411|192.168.30.2|b|n1
-skip|7405|192.168.30.3|c|n2|${conflict}" "$(
+check "a port of two devices: the first by the node and the serial is relayed" "relay|7405|192.168.77.2|a|n1
+relay|7411|192.168.77.2|b|n1
+skip|7405|192.168.77.3|c|n2|${conflict}" "$(
   {
-    device c n2 192.168.30.3 7405
-    device b n1 192.168.30.2 7411
-    device a n1 192.168.30.2 7405
+    device c n2 192.168.77.3 7405
+    device b n1 192.168.77.2 7411
+    device a n1 192.168.77.2 7405
   } | relay_devices 1024 65535 "" | sort -t '|' -k4
 )"
-check "a port of two devices: the relayed one keeps it" "skip|7405|192.168.30.2|a|n1|the port is the one of the device c of\
+check "a port of two devices: the relayed one keeps it" "skip|7405|192.168.77.2|a|n1|the port is the one of the device c of\
  the node n2, relayed instead: change connect_port of mcloud-agent of one of them
-relay|7405|192.168.30.3|c|n2" "$(
+relay|7405|192.168.77.3|c|n2" "$(
   {
-    device a n1 192.168.30.2 7405
-    device c n2 192.168.30.3 7405
+    device a n1 192.168.77.2 7405
+    device c n2 192.168.77.3 7405
   } | relay_devices 1024 65535 "" "" "7405/c/n2 7411/b/n1"
 )"
-check "no port without ADB_RELAY_PORTS" "skip|7405|192.168.30.2|a|n1|ADB_RELAY_PORTS is not set: no port is relayed" \
-  "$(device a n1 192.168.30.2 7405 | relay_devices "" "" "")"
+check "no port without ADB_RELAY_PORTS" "skip|7405|192.168.77.2|a|n1|ADB_RELAY_PORTS is not set: no port is relayed" \
+  "$(device a n1 192.168.77.2 7405 | relay_devices "" "" "")"
 check "a port another program listens on is skipped, not one of a relayed device" \
-  "skip|7405|192.168.30.2|a|n1|the port is in use by another program of this server
-relay|7406|192.168.30.2|b|n1" "$(
+  "skip|7405|192.168.77.2|a|n1|the port is in use by another program of this server
+relay|7406|192.168.77.2|b|n1" "$(
     {
-      device a n1 192.168.30.2 7405
-      device b n1 192.168.30.2 7406
+      device a n1 192.168.77.2 7405
+      device b n1 192.168.77.2 7406
     } | relay_devices 1024 65535 "" "7405 7406" "7406/x/n9"
   )"
-check "a port below 1024 is skipped" "skip|81|192.168.30.2|low|n|the port is not 1024-65535" \
-  "$(device low n 192.168.30.2 81 | relay_devices 1024 65535 "")"
+check "a port below 1024 is skipped" "skip|81|192.168.77.2|low|n|the port is not 1024-65535" \
+  "$(device low n 192.168.77.2 81 | relay_devices 1024 65535 "")"
 
 section "servers of nginx"
 # shellcheck disable=SC2016 # $server_port of nginx
 check "a server per device, the resolvers for a host name" '# emulator-5554 of lab-1
 server {
   listen 7405 so_keepalive=on;
-  proxy_pass 192.168.30.2:$server_port;
+  proxy_pass 192.168.77.2:$server_port;
 }
 # R58M_x of lab_2
 server {
@@ -148,22 +148,22 @@ check "the PROXY protocol header to the node (ADB_RELAY_PROXY_PROTOCOL)" '# a of
 server {
   listen 7405 so_keepalive=on;
   proxy_protocol on;
-  proxy_pass 192.168.30.2:$server_port;
-}' "$(device a n1 192.168.30.2 7405 | relay_devices 1024 65535 "" | servers_of "" true)"
+  proxy_pass 192.168.77.2:$server_port;
+}' "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" true)"
 check_not_contains "no PROXY protocol header with false" "proxy_protocol" \
-  "$(device a n1 192.168.30.2 7405 | relay_devices 1024 65535 "" | servers_of "" false)"
+  "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" false)"
 
 section "the ports of the server"
 # shellcheck disable=SC2016 # $server_port of nginx
 servers='# a of n1
 server {
   listen 7405 so_keepalive=on;
-  proxy_pass 192.168.30.2:$server_port;
+  proxy_pass 192.168.77.2:$server_port;
 }
 # b of n2
 server {
   listen 7406 so_keepalive=on;
-  proxy_pass 192.168.30.3:$server_port;
+  proxy_pass 192.168.77.3:$server_port;
 }'
 check "the relayed devices of the servers" "7405/a/n1 7406/b/n2" "$(relayed_of <<< "$servers")"
 check "no server, no relayed device" "" "$(relayed_of <<< "")"
@@ -207,8 +207,8 @@ check "the defaults" "80 4446 4447 4446 7150 7160 7170 7250 7260 7270 31443 9101
     unset STF_PORT NODES_GRID_PORT MDM_MQTT_PORT MDM_ADMIN_PORT NODES_WG_PORT
     reserved_of
   )"
-check "an MQTT port of the MDM is not relayed" "skip|31443|192.168.30.2|a|n1|the port is one of MCloud" \
-  "$(device a n1 192.168.30.2 31443 | relay_devices 1024 65535 "$(MDM_MQTT_PORT=31443 reserved_of)")"
+check "an MQTT port of the MDM is not relayed" "skip|31443|192.168.77.2|a|n1|the port is one of MCloud" \
+  "$(device a n1 192.168.77.2 31443 | relay_devices 1024 65535 "$(MDM_MQTT_PORT=31443 reserved_of)")"
 
 section "settings"
 check "a port range" "7400 7499" "$(port_range 7400-7499)"
@@ -271,7 +271,7 @@ check_not_contains "STF_TOKEN is not an argument of curl" "token1" "$(calls curl
 check_contains "the servers of the devices" "listen 7461 so_keepalive=on;" "$(cat "$AUTO_CONF")"
 check "nginx checks and reloads" "-HUP|4242" "$(calls kill)"
 check_contains "the relayed devices are logged" \
-  "Relays the remote debug port 7405 of the device emulator-5554 of the node lab-1 to 192.168.30.2:7405." "$output"
+  "Relays the remote debug port 7405 of the device emulator-5554 of the node lab-1 to 192.168.77.2:7405." "$output"
 check_contains "the number of the relayed devices" "Android devices of the nodes relayed: 2." "$output"
 reset_calls
 output="$(sync_devices)"
@@ -283,7 +283,7 @@ output="$(sync_devices)"
 check "a change reloads nginx" "-HUP|4242" "$(calls kill)"
 check_contains "a change is logged" "Relays the remote debug port 7420 of the device a" "$output"
 check_contains "a skipped device is logged" \
-  "Skips the remote debug port (none) of the device b of the node lab-3 (192.168.30.3): no remote debug port in STF." "$output"
+  "Skips the remote debug port (none) of the device b of the node lab-3 (192.168.77.3): no remote debug port in STF." "$output"
 check_not_contains "the old device is gone" "7461" "$(cat "$AUTO_CONF")"
 cp "$AUTO_CONF" "${WORK}/auto.saved"
 reset_calls
