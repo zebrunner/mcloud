@@ -86,7 +86,8 @@ PQ="$(age_keygen -pq)"
 check "age-keygen -pq of the alpine image makes a post-quantum key pair" "ok" \
   "$(public_key "$PQ" | grep -qE '^age1pq1[a-z0-9]+$' && [[ "$(public_key "$PQ" | tr -d '\n' | wc -c | tr -d ' ')" -eq 1959 ]] && echo ok)"
 ssh-keygen -q -t ed25519 -N "" -C "backup@example.com" -f "${WORK}/id_ed25519" > /dev/null
-SSH_PUBLIC="$(cut -d ' ' -f 1,2 "${WORK}/id_ed25519.pub")"
+# the public key with its comment, as ssh-keygen writes it
+SSH_PUBLIC="$(cat "${WORK}/id_ed25519.pub")"
 check "age itself refuses the mix of post-quantum and classic recipients" "1" "$(
   echo data | KEY="" age_container -r "$(public_key "$PQ")" -r "$(public_key "$CLASSIC")" > /dev/null 2>&1 || echo 1
 )"
@@ -105,7 +106,7 @@ docker_env=(REAL_DOCKER="$(command -v docker)" DOCKER_CONFIG="${DOCKER_CONFIG:-$
 if [[ -n "${DOCKER_HOST:-}" ]]; then
   docker_env+=(DOCKER_HOST="$DOCKER_HOST")
 fi
-backup_with "$(public_key "$CLASSIC"), ${SSH_PUBLIC}"
+backup_with "$(public_key "$CLASSIC"),${SSH_PUBLIC}"
 check "backup with the age of the container succeeds" "0" "$STATUS"
 check_contains "backup names the encrypted archive" "The encrypted backup: backup/encrypted/mcloud-" "$OUTPUT"
 archives=("${MCLOUD}/backup/encrypted"/*.tar.age)
