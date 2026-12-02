@@ -1242,8 +1242,10 @@ check_contains "help backup explains the encrypted archive" "With BACKUP_AGE_REC
   "$(zbr "" help backup | tr '\n' ' ' | tr -s ' ')"
 
 AGE_KEY="age1$(printf 'q%.0s' $(seq 58))"
+AGE_KEY2="age1$(printf 'z%.0s' $(seq 58))"
 SSH_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'k%.0s' $(seq 43))"
-set_env BACKUP_AGE_RECIPIENTS "'${AGE_KEY}, ${SSH_KEY}'"
+# the comment of the ssh key is not passed to age
+set_env BACKUP_AGE_RECIPIENTS "'${AGE_KEY}, ${SSH_KEY} admin@example.com'"
 tar -czf "${MCLOUD}/backup/rethinkdb.tar.gz" -C "$WORK" data
 reset_calls
 output="$(zbr "" backup)"
@@ -1259,7 +1261,7 @@ check "the folder of the archives is for its owner only" "drwx------" "$(ls -ld 
 check "the archive is readable for its owner only" "-rw-------" "$(mode "backup/encrypted/${name}")"
 check "its sha256 is readable for its owner only" "-rw-------" "$(mode "backup/encrypted/${name}.sha256")"
 check "the sha256 of the archive, for sha256sum -c" "$(sha256_of "${ENCRYPTED}/${name}")  ${name}" "$(cat "${ENCRYPTED}/${name}.sha256")"
-check "age encrypts for every recipient" "-r|${AGE_KEY}|-r|${SSH_KEY}" "$(calls age)"
+check "age encrypts for every recipient, the ssh key without its comment" "-r|${AGE_KEY}|-r|${SSH_KEY}" "$(calls age)"
 check_contains "backup names the encrypted archive" "The encrypted backup: backup/encrypted/${name} and its .sha256, the newest 7 are kept" "$output"
 expected=""
 for file in .env.bak backup/rethinkdb.tar.gz backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
@@ -1332,10 +1334,12 @@ check "BACKUP_KEEP: the new archive is kept" "2" "$(files_of "$ENCRYPTED" | tr '
 set_env BACKUP_KEEP 7
 before="$(files_of "$ENCRYPTED")"
 for item in "age1notakey:BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an age recipient" \
-  "'${SSH_KEY} admin@example.com':has 'admin@example.com', not an age recipient (age1pq1..., age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)" \
+  "'${AGE_KEY} ${AGE_KEY2}':has 'age1qqqqqqqqqqqqqqqqqqqq...', not an age recipient (age1pq1..., age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA..., separated by commas)" \
+  "'ssh-ed25519 AAAAB3NzaC1yc2Ekkkk':has 'ssh-ed25519 AAAAB3NzaC1y...', not a public key of ssh-ed25519" \
   "'ssh-ed25519 AAAAnotakey':has 'ssh-ed25519 AAAAnotakey', not a public key of ssh-ed25519" \
   "ssh-rsa:has 'ssh-rsa' without its key" \
-  "AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58)):has a private key of age (AGE-SECRET-KEY-...): remove it from the server"; do
+  "AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58)):has a private key of age (AGE-SECRET-KEY-...): remove it from the server" \
+  "'${AGE_KEY} AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58))':has a private key of age (AGE-SECRET-KEY-...): remove it from the server"; do
   set_env BACKUP_AGE_RECIPIENTS "${item%%:*}"
   echo "SETTING=${item%%:*}" >> "${MCLOUD}/variables.env"
   reset_calls
@@ -1349,6 +1353,16 @@ for item in "age1notakey:BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an
   check "no encrypted archive and no age with BACKUP_AGE_RECIPIENTS=${item%%:*}" "${before}:" "$(files_of "$ENCRYPTED"):$(calls age)"
 done
 check_not_contains "a private key of age is not shown" "QQQQ" "$output"
+
+# the items of BACKUP_AGE_RECIPIENTS: separated by commas, with or without spaces, trimmed, the empty ones ignored
+for item in "${AGE_KEY},${AGE_KEY2}" "${AGE_KEY}, ${AGE_KEY2}" " , ${AGE_KEY} ,,"$'\t'"${AGE_KEY2}"$'\t'", "; do
+  set_env BACKUP_AGE_RECIPIENTS "'${item}'"
+  reset_calls
+  sleep 1
+  output="$(zbr "" backup)"
+  check "backup with BACKUP_AGE_RECIPIENTS='${item}' succeeds" "0" "$?"
+  check "age encrypts for both recipients of '${item}'" "-r|${AGE_KEY}|-r|${AGE_KEY2}" "$(calls age)"
+done
 
 # the post-quantum recipients of age 1.3+ (age1pq1 and 1952 characters, the default of age-keygen of age 1.4+), not
 # mixed with the classic ones: age refuses the mix
@@ -1368,7 +1382,7 @@ for item in "a post-quantum recipient:${PQ_KEY}:-r|${PQ_KEY}" \
 done
 before="$(files_of "$ENCRYPTED")"
 for item in "a post-quantum and a classic age recipient:${PQ_KEY}, ${AGE_KEY}" \
-  "a post-quantum and an ssh recipient:${SSH_KEY} ${PQ_KEY}"; do
+  "a post-quantum and an ssh recipient:${SSH_KEY},${PQ_KEY}"; do
   label="${item%%:*}"
   set_env BACKUP_AGE_RECIPIENTS "'${item#*:}'"
   echo "SETTING=${label}" >> "${MCLOUD}/variables.env"

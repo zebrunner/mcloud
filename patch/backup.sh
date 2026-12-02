@@ -26,7 +26,7 @@ backup_encrypted_on() {
 
 # backup_shown <value>: a value of the settings for a message: a private key of age is not shown, a long value is cut
 backup_shown() {
-  if [[ "$1" == AGE-SECRET-KEY-* ]]; then
+  if [[ "$1" == *AGE-SECRET-KEY-* ]]; then
     echo "AGE-SECRET-KEY-..."
   elif [[ ${#1} -gt 24 ]]; then
     echo "${1:0:24}..."
@@ -36,52 +36,57 @@ backup_shown() {
 }
 
 # backup_settings: BACKUP_AGE_ARGS of BACKUP_AGE_RECIPIENTS of .env (age1pq1... or age1... keys of age-keygen,
-# ssh-ed25519 and ssh-rsa public keys as their type and key, without the comment; separated by commas or spaces; age
-# does not mix the post-quantum ones with the classic ones) and BACKUP_KEEP_COUNT of BACKUP_KEEP (a positive number,
-# BACKUP_KEEP_DEFAULT when empty); fails with the reason in BACKUP_PROBLEM
+# ssh-ed25519 and ssh-rsa public keys passed as their type and key, without the comment; separated by commas only, each
+# item trimmed, empty items ignored; age does not mix the post-quantum ones with the classic ones) and BACKUP_KEEP_COUNT
+# of BACKUP_KEEP (a positive number, BACKUP_KEEP_DEFAULT when empty); fails with the reason in BACKUP_PROBLEM
 backup_settings() {
-  local tokens=()
-  local token
-  local ssh_type=""
+  local items=()
+  local item
+  local ssh_type
+  local ssh_base64
   local pq=0
   local classic=0
+  # in a variable: bash 3.2 reads [[:space:]] of an inline regular expression differently
+  local ssh_key='^(ssh-ed25519|ssh-rsa)[[:space:]]+([A-Za-z0-9+/]+={0,2})([[:space:]].*)?$'
   BACKUP_AGE_ARGS=()
   BACKUP_PROBLEM=""
-  # read -a: the words split at the spaces and the commas, no glob
-  read -r -a tokens <<< "$(backup_setting BACKUP_AGE_RECIPIENTS | tr ',' ' ')"
-  for token in "${tokens[@]+"${tokens[@]}"}"; do
-    if [[ -n "$ssh_type" ]]; then
-      if [[ ! ("$ssh_type" == ssh-ed25519 && "$token" =~ ^AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48}$) &&
-        ! ("$ssh_type" == ssh-rsa && "$token" =~ ^AAAAB3NzaC1yc2E[A-Za-z0-9+/]+={0,2}$) ]]; then
-        BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '${ssh_type} $(backup_shown "$token")', not a public key of ${ssh_type}"
-        return 1
-      fi
-      BACKUP_AGE_ARGS+=(-r "${ssh_type} ${token}")
-      classic=$((classic + 1))
-      ssh_type=""
-    elif [[ "$token" == ssh-ed25519 || "$token" == ssh-rsa ]]; then
-      ssh_type="$token"
-    elif [[ "$token" =~ ^age1pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$ && "${#token}" -eq 1959 ]]; then
-      # the post-quantum hybrid (ML-KEM-768 + X25519) of age 1.3+, the default of age-keygen of age 1.4+: age1pq1 and
-      # 1952 characters (a regular expression repeats 255 times at most)
-      BACKUP_AGE_ARGS+=(-r "$token")
-      pq=$((pq + 1))
-    elif [[ "$token" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
-      # the classic X25519
-      BACKUP_AGE_ARGS+=(-r "$token")
-      classic=$((classic + 1))
-    elif [[ "$token" == AGE-SECRET-KEY-* ]]; then
+  # read -a with IFS=,: the items at the commas only, no glob
+  IFS=',' read -r -a items <<< "$(backup_setting BACKUP_AGE_RECIPIENTS)"
+  for item in "${items[@]+"${items[@]}"}"; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    if [[ -z "$item" ]]; then
+      continue
+    elif [[ "$item" == *AGE-SECRET-KEY-* ]]; then
       BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has a private key of age (AGE-SECRET-KEY-...): remove it from the server, the setting takes its public key (age-keygen -y)"
       return 1
+    elif [[ "$item" == ssh-ed25519 || "$item" == ssh-rsa ]]; then
+      BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '${item}' without its key"
+      return 1
+    elif [[ "$item" =~ $ssh_key ]]; then
+      ssh_type="${BASH_REMATCH[1]}"
+      ssh_base64="${BASH_REMATCH[2]}"
+      if [[ ! ("$ssh_type" == ssh-ed25519 && "$ssh_base64" == AAAAC3NzaC1lZDI1NTE5*) &&
+        ! ("$ssh_type" == ssh-rsa && "$ssh_base64" == AAAAB3NzaC1yc2E*) ]]; then
+        BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '$(backup_shown "${ssh_type} ${ssh_base64}")', not a public key of ${ssh_type}"
+        return 1
+      fi
+      BACKUP_AGE_ARGS+=(-r "${ssh_type} ${ssh_base64}")
+      classic=$((classic + 1))
+    elif [[ "$item" =~ ^age1pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$ && "${#item}" -eq 1959 ]]; then
+      # the post-quantum hybrid (ML-KEM-768 + X25519) of age 1.3+, the default of age-keygen of age 1.4+: age1pq1 and
+      # 1952 characters (a regular expression repeats 255 times at most)
+      BACKUP_AGE_ARGS+=(-r "$item")
+      pq=$((pq + 1))
+    elif [[ "$item" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
+      # the classic X25519
+      BACKUP_AGE_ARGS+=(-r "$item")
+      classic=$((classic + 1))
     else
-      BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '$(backup_shown "$token")', not an age recipient (age1pq1..., age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)"
+      BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '$(backup_shown "$item")', not an age recipient (age1pq1..., age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA..., separated by commas)"
       return 1
     fi
   done
-  if [[ -n "$ssh_type" ]]; then
-    BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '${ssh_type}' without its key"
-    return 1
-  fi
   if [[ "${#BACKUP_AGE_ARGS[@]}" -eq 0 ]]; then
     BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has no recipient"
     return 1

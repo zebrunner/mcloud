@@ -385,6 +385,10 @@ set_value .env BACKUP_AGE_RECIPIENTS age1notakey
 zbr doctor
 check_contains "an invalid BACKUP_AGE_RECIPIENTS is a warning" \
   "warn BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an age recipient" "$OUT"
+set_value .env BACKUP_AGE_RECIPIENTS "'age1$(printf 'q%.0s' $(seq 58)) age1$(printf 'z%.0s' $(seq 58))'"
+zbr doctor
+check_contains "two keys separated by a space, not a comma, are a warning" \
+  "warn BACKUP_AGE_RECIPIENTS of .env has 'age1qqqqqqqqqqqqqqqqqqqq...', not an age recipient" "$OUT"
 rm -rf "${MCLOUD}/backup/encrypted"
 
 section "the services"
