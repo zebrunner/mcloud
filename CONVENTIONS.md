@@ -30,6 +30,7 @@ This file is the same in all of them: a change of a convention is made in every 
 - [Makefile](#makefile)
 - [Versions](#versions)
 - [License](#license)
+- [Private values](#private-values)
 - [Git](#git)
 - [Project rules](#project-rules)
 - [New repository checklist](#new-repository-checklist)
@@ -298,6 +299,7 @@ HEALTHCHECK --interval=20s --timeout=5s --start-period=120s --retries=3 \
 - The `tests` job runs the tests of `make test`; the JUnit report step is enough for it, an artifact only when the job has more to keep (e.g. the XML of every OS of a matrix, the coverage). The `docker` job uploads its JUnit XML as the artifact `junit-docker` (with its other reports when it has them), the `lint` job as `junit-lint`.
 - The repositories of an image have the `publish` job last: the reusable workflow `uses: zebrunner/mcloud-conventions/.github/workflows/docker-publish.yml@v1` with `needs` of all the other jobs, `if: github.event_name == 'push' && github.ref == 'refs/heads/develop'` and `permissions: contents: read, id-token: write`; it pushes the image of every merge into `develop` (see [Versions](#versions)) with the role `github-actions-ecr-push-<repository>`, which trusts only this workflow at `v1` on `develop` of the repository and pushes only its image: the job is not copied into the repository, a new image needs its role (README.md of mcloud-conventions).
 - A job that pulls from public.ecr.aws logs docker in first with `uses: zebrunner/mcloud-conventions/.github/actions/ecr-public-login@v1` and `permissions: contents: read, id-token: write` of the job: the anonymous pulls are limited to 1 per second per IP of the runners.
+- The `private-values` job is the reusable workflow of mcloud-conventions with the secret of the repository: `uses: zebrunner/mcloud-conventions/.github/workflows/private-values.yml@v1` and `secrets: patterns: ${{ secrets.MCLOUD_PRIVATE_PATTERNS }}` (see [Private values](#private-values)).
 - The `actions/*` are referenced by their major version tag, the other actions by the full commit SHA with the version in a comment: `uses: mikepenz/action-junit-report@<sha> # v6.6.0`.
 - `.github/dependabot.yml` updates `github-actions`, `docker` and the ecosystem of the project weekly, `pip` (`directory: /tests`) only for the project linters, each with a comment of what it covers.
 
@@ -347,6 +349,15 @@ All the repositories are licensed under the [Apache License 2.0](https://www.apa
 
 `make lint` checks the three of them. The code taken from another project keeps its license and notices (e.g. the Appium patch of appium: Apache-2.0). The images also contain the programs of their base images and packages under their own licenses (e.g. GPL for bash and busybox), they are not changed by the license of the repository.
 
+## Private values
+
+The repositories are public, so are their commits, pull requests, issues and the logs of their CI:
+
+- No value of a real farm: its public and private addresses, the names of its hosts and domains, its access (ports, users), the serials, udids and names of its devices, their locations and USB ports, its Wi-Fi, its accounts and buckets, the logs and outputs of its hosts.
+- The tests and the examples take placeholders: the addresses of RFC 5737 (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) or of a private range of their own, the names of RFC 2606 (`mcloud.example.com`), made-up serials and udids of the same format (`R3CX00000AA`, `00008110-000A1B2C3D4E0001`), neutral hosts and locations (`host-1`, `lab-1`, `R1_A1`); an address that must be public for the code takes `1.2.3.4` (Python counts the ranges of RFC 5737 as private).
+- A pull request or an issue tells "on a test farm", not the host, its address or its devices; a log is cut to the lines that matter and its values are replaced.
+- The `private-values` job checks the files, the commits and the pull request against the private list of the repository (README.md#the-private-values of mcloud-conventions).
+
 ## Git
 
 - `develop` is the branch of the work, the pull requests go into it; `main` gets the releases.
@@ -394,7 +405,7 @@ The rules above are the same for every repository; these ones come from the kind
 
 1. Create `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt` and `Makefile` with the markers of the shared block and the project part.
 2. Add the repository to `sync/targets.yml` of mcloud-conventions: its sync brings the [shared files](#shared-files) and `.mcloud-conventions`.
-3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` job of the reusable workflow and the other jobs; for an image `VERSION` and the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions).
+3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` and `private-values` jobs of the reusable workflows (with the secret `MCLOUD_PRIVATE_PATTERNS`) and the other jobs; for an image `VERSION` and the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions).
 4. Write `tests/<subject>_test.sh` for the scripts of the image and `tests/image_test.sh` for the image.
 5. Write the README with the sections above.
 6. `make check`.
