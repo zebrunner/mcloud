@@ -33,9 +33,10 @@ zbr() {
   return "${PIPESTATUS[1]}"
 }
 
-# compose_calls: the calls of docker compose but the creation of STF_TOKEN (compose run of stf-migrate)
+# compose_calls: the calls of docker compose but the creation of STF_TOKEN (compose run of stf-migrate) and the list of
+# the images of the pull of start (compose config --images)
 compose_calls() {
-  calls docker | grep '^compose|' | grep -v '^compose|run|'
+  calls docker | grep '^compose|' | grep -v -e '^compose|run|' -e '^compose|.*config|--images'
 }
 
 # setting <name> <value>: a setting of .env of the copy
