@@ -483,7 +483,7 @@ A node is a host of [mcloud-agent](https://github.com/zebrunner/mcloud-agent) wi
 
 The server needs https with the certificate of the host ([https](#https)), the services running, `STF_TOKEN` of `variables.env` of an admin of STF and `AGENTS_ADDRESS` of `.env` the nodes reach ([Run](#run)), or the [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes): then the address of `node-invite` is optional, the next free address of `NODES_WG_NETWORK`.
 
-1. On the server: `./zebrunner.sh node-invite <label> <address> [<minutes>]`, e.g. `./zebrunner.sh node-invite lab-1 192.168.30.2`:
+1. On the server: `./zebrunner.sh node-invite <label> <address> [<minutes>]`, e.g. `./zebrunner.sh node-invite lab-1 192.168.77.2`:
    - the label is the name of the node, unique, 1-40 lower case letters, digits and `-`; `enroll`, `invites`, `relay` and `verify` are reserved by STF;
    - the address is the one the server connects to (the screens, Appium), the `STF_PROVIDER_HOST` of the node: an IPv4 address or a host name without the protocol and the port, not a loopback (`127.x`, `localhost`), `0.0.0.0`, link-local or multicast one, unique among the nodes; a host name is taken as it is, not resolved, so a name of a service of MCloud (e.g. `stf-api`) is accepted too and `stf-proxy` and the grid would connect to that service in the docker network: give the address or the DNS name of the node only; a node on the server itself has the LAN address of the server, see [Devices on the MCloud server](#devices-on-the-mcloud-server);
    - the invite is valid 60 minutes, `<minutes>` sets 1-1440, and enrolls once.
