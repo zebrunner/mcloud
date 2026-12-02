@@ -30,6 +30,21 @@ Feel free to support the development with a [**donation**](https://www.paypal.co
 
 ### Installation
 
+The folder of MCloud holds its settings, its secrets and its backups (`backup/`): a folder of its own, not the home folder of a person. A recommendation for a new server, not a requirement (a folder in use stays where it is):
+
+| OS | Folder | Why |
+| --- | --- | --- |
+| Linux | `/opt/zebrunner/mcloud`, of the user of the deployment, the parent `750` | `/opt` is the place of the add-on software of a host (the Filesystem Hierarchy Standard): the deployment does not depend on the account of a person |
+| macOS | `~/zebrunner/mcloud` of the user of the deployment | Docker Desktop shares `/Users`, `/Volumes`, `/private` and `/tmp` with its containers by default, not `/opt`: the services mount the files of `configuration/` |
+
+```bash
+sudo install -d -o "$USER" -g "$(id -gn)" -m 750 /opt/zebrunner
+git clone https://github.com/zebrunner/mcloud.git /opt/zebrunner/mcloud
+```
+
+- The name of the folder stays `mcloud`: docker compose names the project and its volumes by it (`mcloud_stf-db-volume`, `mcloud_mcloud-mdm-*`), a folder of another name is another project with an empty database (unless `COMPOSE_PROJECT_NAME` of `.env` names it, see [Configuration](#configuration)).
+- [Zebrunner CE](#zebrunner-ce) keeps `mcloud` in its own folder.
+
 The server:
 
 1. Clone [mcloud](https://github.com/zebrunner/mcloud), put the certificate of the host into `configuration/stf-proxy/ssl/ssl.crt` and its key into `configuration/stf-proxy/ssl/ssl.key` ([https](#https)) and set it up with the protocol `https`, the host name and the port (e.g. `443`): the first interactive setup offers `https`, the public IPv4 address of the host and the port `443`, the next ones the answers of the previous setup (`backup/settings.env`). The first setup asks the third-party service `ifconfig.me` for the public address (`curl -s ifconfig.me`); `ZBR_HOSTNAME=<host> ./zebrunner.sh setup` offers that host instead and sends no request.
@@ -99,8 +114,8 @@ Restore: check the archive, decrypt it into the folder of MCloud (the same one, 
 
 ```bash
 sha256sum -c mcloud-farm1-20261201T221500Z.tar.age.sha256
-age -d -i key.txt mcloud-farm1-20261201T221500Z.tar.age | tar -x -C /opt/mcloud
-cd /opt/mcloud && ./zebrunner.sh restore && ./zebrunner.sh start
+age -d -i key.txt mcloud-farm1-20261201T221500Z.tar.age | tar -x -C /opt/zebrunner/mcloud
+cd /opt/zebrunner/mcloud && ./zebrunner.sh restore && ./zebrunner.sh start
 ```
 
 A copy to S3 (not done by MCloud: a cron job or the backup system of the server): `aws s3 cp backup/encrypted/<file> s3://<bucket>/<prefix>/` with its `.sha256`, as a user or an instance role that may put objects under the prefix only, so the server can neither read nor delete the copies; the bucket with versioning and Object Lock (or a lifecycle rule for the expiry of the old copies):
@@ -119,7 +134,7 @@ A copy to S3 (not done by MCloud: a cron job or the backup system of the server)
 `./zebrunner.sh completion bash` (or `zsh`) prints the completion of the commands for bash and zsh ([patch/completion.sh](patch/completion.sh)); add its eval with the path of the folder to `~/.bashrc` (`~/.zshrc` for zsh), the command prints the line on a terminal:
 
 ```bash
-eval "$(/opt/mcloud/zebrunner.sh completion bash)"
+eval "$(/opt/zebrunner/mcloud/zebrunner.sh completion bash)"
 ```
 
 A TAB after `./zebrunner.sh` (or `zebrunner.sh`) completes the commands and the options (`--help`, `-h`), the subcommands of `nodes` (`list`, `check`, `revoke`, `delete`), the commands of `help` and the shells of `completion`. The labels of the nodes are not completed: only the STF API knows them, and the completion runs no request; the label and the address of `node-invite` are free text.
