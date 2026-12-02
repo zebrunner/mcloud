@@ -18,6 +18,8 @@ DOCTOR_CERT_DAYS=30
 # the WireGuard tunnel of the nodes: a warning for a peer without a handshake within this many seconds (a node sends
 # a keepalive every 25 seconds, WireGuard makes a new handshake every 2 minutes)
 DOCTOR_WG_HANDSHAKE_SECONDS=180
+# the encrypted backup: a warning when its newest archive is older than this many days
+DOCTOR_BACKUP_DAYS=7
 
 # doctor_ok <message>: a passed check
 doctor_ok() {
@@ -157,8 +159,8 @@ doctor_host() {
   return 0
 }
 
-# doctor_settings: STF_URL, AGENTS_ADDRESS and ADB_RELAY_PORTS of .env, the secrets of variables.env and the files of the
-# secrets
+# doctor_settings: STF_URL, AGENTS_ADDRESS and ADB_RELAY_PORTS of .env, the secrets of variables.env, the files of the
+# secrets and the encrypted backup
 doctor_settings() {
   local url host agents name value missing public private_files file mode
   local secrets_ok=1
@@ -306,6 +308,31 @@ doctor_settings() {
       "./zebrunner.sh start makes them readable for their owner only (README.md#files-and-secrets)"
   else
     doctor_ok "The files with secrets are readable for their owner only"
+  fi
+  doctor_backup
+}
+
+# doctor_backup: with BACKUP_AGE_RECIPIENTS of .env, its settings and the newest encrypted archive of backup
+# (README.md#encrypted-backup)
+doctor_backup() {
+  local newest
+  if ! backup_encrypted_on; then
+    return 0
+  fi
+  if ! backup_settings; then
+    doctor_warn "${BACKUP_PROBLEM}: ./zebrunner.sh backup makes no encrypted archive." \
+      "set it in .env (README.md#encrypted-backup)"
+    return 0
+  fi
+  newest="$(backup_archives | head -n 1)"
+  if [[ -z "$newest" ]]; then
+    doctor_warn "BACKUP_AGE_RECIPIENTS of .env is set and ${BACKUP_ENCRYPTED_DIR} has no encrypted archive." \
+      "./zebrunner.sh backup (README.md#encrypted-backup)"
+  elif [[ -z "$(find "$newest" -mtime -"$DOCTOR_BACKUP_DAYS" 2> /dev/null)" ]]; then
+    doctor_warn "The newest encrypted backup ${newest} is older than ${DOCTOR_BACKUP_DAYS} days." \
+      "./zebrunner.sh backup (README.md#encrypted-backup)"
+  else
+    doctor_ok "The newest encrypted backup: ${newest}"
   fi
 }
 

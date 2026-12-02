@@ -359,6 +359,38 @@ set_value .env ACME_ENABLED maybe
 zbr doctor
 check_contains "an invalid ACME_ENABLED is a warning" "ACME_ENABLED of .env is 'maybe', not true or false" "$OUT"
 
+section "the encrypted backup"
+healthy
+rm -rf "${MCLOUD}/backup/encrypted"
+zbr doctor
+check_not_contains "nothing of the encrypted backup without it" "encrypted backup" "$OUT"
+set_value .env BACKUP_AGE_RECIPIENTS "age1$(printf 'q%.0s' $(seq 58))"
+zbr doctor
+check "no encrypted archive yet is a warning, not a failure" "0" "$STATUS"
+check_contains "no encrypted archive yet is a warning" "warn BACKUP_AGE_RECIPIENTS of .env is set and backup/encrypted has no encrypted archive." "$OUT"
+mkdir -p "${MCLOUD}/backup/encrypted"
+touch -t 202001010000 "${MCLOUD}/backup/encrypted/mcloud-host-20200101T000000Z.tar.age"
+zbr doctor
+check_contains "an encrypted archive older than 7 days is a warning" \
+  "warn The newest encrypted backup backup/encrypted/mcloud-host-20200101T000000Z.tar.age is older than 7 days." "$OUT"
+touch "${MCLOUD}/backup/encrypted/mcloud-host-20261201T000000Z.tar.age"
+zbr doctor
+check_contains "a recent encrypted archive" "ok   The newest encrypted backup: backup/encrypted/mcloud-host-20261201T000000Z.tar.age" "$OUT"
+set_value .env BACKUP_KEEP none
+zbr doctor
+check_contains "an invalid BACKUP_KEEP is a warning" \
+  "warn BACKUP_KEEP of .env is 'none', not a positive number: ./zebrunner.sh backup makes no encrypted archive." "$OUT"
+set_value .env BACKUP_KEEP 7
+set_value .env BACKUP_AGE_RECIPIENTS age1notakey
+zbr doctor
+check_contains "an invalid BACKUP_AGE_RECIPIENTS is a warning" \
+  "warn BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an age recipient" "$OUT"
+set_value .env BACKUP_AGE_RECIPIENTS "'age1$(printf 'q%.0s' $(seq 58)) age1$(printf 'z%.0s' $(seq 58))'"
+zbr doctor
+check_contains "two keys separated by a space, not a comma, are a warning" \
+  "warn BACKUP_AGE_RECIPIENTS of .env has 'age1qqqqqqqqqqqqqqqqqqqq...', not an age recipient" "$OUT"
+rm -rf "${MCLOUD}/backup/encrypted"
+
 section "the services"
 healthy
 sed -i.bak -e 's/^stf-api|running||0/stf-api|running|unhealthy|0/' -e 's/^stf-app|running||0/stf-app|running|starting|0/' \

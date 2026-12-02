@@ -9,6 +9,7 @@
 # <<< mcloud-conventions
 # the project: the local settings and data of a deployment, written by ./zebrunner.sh setup and backup
 backup/settings.env
+backup/encrypted/
 variables.env_*
 .env_*
 .disabled
