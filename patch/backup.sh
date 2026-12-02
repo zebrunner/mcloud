@@ -35,13 +35,16 @@ backup_shown() {
   fi
 }
 
-# backup_settings: BACKUP_AGE_ARGS of BACKUP_AGE_RECIPIENTS of .env (age1... keys of age-keygen, ssh-ed25519 and ssh-rsa
-# public keys as their type and key, without the comment; separated by commas or spaces) and BACKUP_KEEP_COUNT of
-# BACKUP_KEEP (a positive number, BACKUP_KEEP_DEFAULT when empty); fails with the reason in BACKUP_PROBLEM
+# backup_settings: BACKUP_AGE_ARGS of BACKUP_AGE_RECIPIENTS of .env (age1pq1... or age1... keys of age-keygen,
+# ssh-ed25519 and ssh-rsa public keys as their type and key, without the comment; separated by commas or spaces; age
+# does not mix the post-quantum ones with the classic ones) and BACKUP_KEEP_COUNT of BACKUP_KEEP (a positive number,
+# BACKUP_KEEP_DEFAULT when empty); fails with the reason in BACKUP_PROBLEM
 backup_settings() {
   local tokens=()
   local token
   local ssh_type=""
+  local pq=0
+  local classic=0
   BACKUP_AGE_ARGS=()
   BACKUP_PROBLEM=""
   # read -a: the words split at the spaces and the commas, no glob
@@ -54,16 +57,24 @@ backup_settings() {
         return 1
       fi
       BACKUP_AGE_ARGS+=(-r "${ssh_type} ${token}")
+      classic=$((classic + 1))
       ssh_type=""
     elif [[ "$token" == ssh-ed25519 || "$token" == ssh-rsa ]]; then
       ssh_type="$token"
-    elif [[ "$token" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
+    elif [[ "$token" =~ ^age1pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$ && "${#token}" -eq 1959 ]]; then
+      # the post-quantum hybrid (ML-KEM-768 + X25519) of age 1.3+, the default of age-keygen of age 1.4+: age1pq1 and
+      # 1952 characters (a regular expression repeats 255 times at most)
       BACKUP_AGE_ARGS+=(-r "$token")
+      pq=$((pq + 1))
+    elif [[ "$token" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
+      # the classic X25519
+      BACKUP_AGE_ARGS+=(-r "$token")
+      classic=$((classic + 1))
     elif [[ "$token" == AGE-SECRET-KEY-* ]]; then
       BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has a private key of age (AGE-SECRET-KEY-...): remove it from the server, the setting takes its public key (age-keygen -y)"
       return 1
     else
-      BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '$(backup_shown "$token")', not an age recipient (age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)"
+      BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has '$(backup_shown "$token")', not an age recipient (age1pq1..., age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)"
       return 1
     fi
   done
@@ -73,6 +84,11 @@ backup_settings() {
   fi
   if [[ "${#BACKUP_AGE_ARGS[@]}" -eq 0 ]]; then
     BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env has no recipient"
+    return 1
+  fi
+  # age refuses the mix itself: told here with the way out
+  if [[ "$pq" -gt 0 && "$classic" -gt 0 ]]; then
+    BACKUP_PROBLEM="BACKUP_AGE_RECIPIENTS of .env mixes post-quantum recipients (age1pq1...) with classic ones (age1..., ssh-ed25519, ssh-rsa), which age refuses: use keys of one kind only (age-keygen of age 1.4+ makes post-quantum ones, age-keygen -pq=false classic ones)"
     return 1
   fi
   BACKUP_KEEP_COUNT="$(backup_setting BACKUP_KEEP)"

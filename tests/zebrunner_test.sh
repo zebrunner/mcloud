@@ -1332,7 +1332,7 @@ check "BACKUP_KEEP: the new archive is kept" "2" "$(files_of "$ENCRYPTED" | tr '
 set_env BACKUP_KEEP 7
 before="$(files_of "$ENCRYPTED")"
 for item in "age1notakey:BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an age recipient" \
-  "'${SSH_KEY} admin@example.com':has 'admin@example.com', not an age recipient (age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)" \
+  "'${SSH_KEY} admin@example.com':has 'admin@example.com', not an age recipient (age1pq1..., age1..., ssh-ed25519 AAAA... or ssh-rsa AAAA... without the comment of the key)" \
   "'ssh-ed25519 AAAAnotakey':has 'ssh-ed25519 AAAAnotakey', not a public key of ssh-ed25519" \
   "ssh-rsa:has 'ssh-rsa' without its key" \
   "AGE-SECRET-KEY-1$(printf 'Q%.0s' $(seq 58)):has a private key of age (AGE-SECRET-KEY-...): remove it from the server"; do
@@ -1349,6 +1349,43 @@ for item in "age1notakey:BACKUP_AGE_RECIPIENTS of .env has 'age1notakey', not an
   check "no encrypted archive and no age with BACKUP_AGE_RECIPIENTS=${item%%:*}" "${before}:" "$(files_of "$ENCRYPTED"):$(calls age)"
 done
 check_not_contains "a private key of age is not shown" "QQQQ" "$output"
+
+# the post-quantum recipients of age 1.3+ (age1pq1 and 1952 characters, the default of age-keygen of age 1.4+), not
+# mixed with the classic ones: age refuses the mix
+PQ_KEY="age1pq1$(printf 'p%.0s' $(seq 1952))"
+PQ_KEY2="age1pq1$(printf 'z%.0s' $(seq 1952))"
+for item in "a post-quantum recipient:${PQ_KEY}:-r|${PQ_KEY}" \
+  "two post-quantum recipients:${PQ_KEY}, ${PQ_KEY2}:-r|${PQ_KEY}|-r|${PQ_KEY2}"; do
+  label="${item%%:*}"
+  item="${item#*:}"
+  set_env BACKUP_AGE_RECIPIENTS "'${item%%:*}'"
+  reset_calls
+  sleep 1
+  output="$(zbr "" backup)"
+  check "backup with ${label} succeeds" "0" "$?"
+  check "age encrypts for ${label}" "${item#*:}" "$(calls age)"
+  check_contains "backup with ${label} names its archive" "The encrypted backup: backup/encrypted/mcloud-${host}-" "$output"
+done
+before="$(files_of "$ENCRYPTED")"
+for item in "a post-quantum and a classic age recipient:${PQ_KEY}, ${AGE_KEY}" \
+  "a post-quantum and an ssh recipient:${SSH_KEY} ${PQ_KEY}"; do
+  label="${item%%:*}"
+  set_env BACKUP_AGE_RECIPIENTS "'${item#*:}'"
+  echo "SETTING=${label}" >> "${MCLOUD}/variables.env"
+  reset_calls
+  output="$(zbr "" backup)"
+  check "backup with ${label} fails" "1" "$?"
+  check_contains "the mix of ${label} is reported" "The encrypted archive is not made: BACKUP_AGE_RECIPIENTS of .env mixes post-quantum recipients (age1pq1...) with classic ones (age1..., ssh-ed25519, ssh-rsa), which age refuses: use keys of one kind only" "$output"
+  check "the backup itself is made with ${label}" "same" \
+    "$(cmp -s "${MCLOUD}/variables.env" "${MCLOUD}/variables.env.bak" && echo same)"
+  check "no encrypted archive and no age with ${label}" "${before}:" "$(files_of "$ENCRYPTED"):$(calls age)"
+done
+set_env BACKUP_AGE_RECIPIENTS "${PQ_KEY%p}"
+output="$(zbr "" backup)"
+check "backup with a post-quantum recipient of another length fails" "1" "$?"
+check_contains "the post-quantum recipient of another length is reported" \
+  "BACKUP_AGE_RECIPIENTS of .env has 'age1pq1ppppppppppppppppp...', not an age recipient (age1pq1..., age1..." "$output"
+before="$(files_of "$ENCRYPTED")"
 set_env BACKUP_AGE_RECIPIENTS "$AGE_KEY"
 for keep in 0 -1 abc; do
   set_env BACKUP_KEEP "$keep"
