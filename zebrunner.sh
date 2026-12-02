@@ -452,6 +452,7 @@ start() {
   if acme_on; then
     profiles+=(--profile acme)
   fi
+  pull_images "${profiles[@]+"${profiles[@]}"}"
   docker compose "${profiles[@]+"${profiles[@]}"}" up -d || return
   # a running stf-proxy reads the changed configuration again (the file is written in place, its bind mount sees it)
   if [[ -n "$reload_proxy" ]]; then
@@ -1232,6 +1233,29 @@ json_time() {
 }
 
 #### Helpers
+
+# pull_images [<profile options>]: the images of the services that are not on the server yet, one at a time, before
+# docker compose up, which pulls them all at once: ECR Public refuses the pulls of an address without a login over its
+# rate ("toomanyrequests: Rate exceeded"), e.g. on a clean server. A pull refused for the rate is tried up to 4 times,
+# 15 s apart; another failure is left to docker compose up, which reports it
+pull_images() {
+  local image attempt output
+  for image in $(docker compose "$@" config --images 2> /dev/null | sort -u); do
+    if docker image inspect "$image" > /dev/null 2>&1; then
+      continue
+    fi
+    for attempt in 1 2 3 4; do
+      if output="$(docker pull -q "$image" 2>&1)"; then
+        break
+      fi
+      if [[ "$output" != *toomanyrequests* || "$attempt" -eq 4 ]]; then
+        break
+      fi
+      ui_info "The registry limits the rate of the pulls: ${image} again in 15 s (${attempt}/4)"
+      sleep 15
+    done
+  done
+}
 
 # protect_files: the files the commands write belong to the owner of this folder, also after a sudo ./zebrunner.sh, and
 # the ones with secrets are readable for it only: variables.env, backup/settings.env, the key of the certificate, the

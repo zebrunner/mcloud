@@ -21,7 +21,7 @@ for name in $SECRETS; do
   grep -q "^${name}=" "${REPO}/variables.env.original" || fail "${name} is a variable of variables.env.original" "missing"
 done
 awk -v secrets=" $(tr '\n' ' ' <<< "$SECRETS") STF_ZMQ_CURVE_SERVER_PUBLIC_KEY " '
-  { split($0, kv, "="); if (index(secrets, " " kv[1] " ")) print kv[1] "=value-of-" kv[1]; else print }
+  { split($0, kv, "="); if (kv[1] != "" && index(secrets, " " kv[1] " ")) print kv[1] "=value-of-" kv[1]; else print }
 ' "${REPO}/variables.env.original" > "${DIR}/variables.env"
 
 # secrets_of_services: a line per service, `<service>: <the secrets it gets with a value, sorted>`
