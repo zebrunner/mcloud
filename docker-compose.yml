@@ -271,6 +271,9 @@ services:
       # 10 min session wait timeout as 20 min is configured on NGiNX
       - GRID_NEW_SESSION_WAIT_TIMEOUT=600000
       - CHECK_APPIUM_STATUS=true
+      # the nodes of an earlier release and the plain registrations without the tunnel (deprecated): false refuses them
+      # (README.md#grid-of-the-nodes)
+      - NODE_LEGACY_REGISTRATION=${NODE_LEGACY_REGISTRATION:-true}
       # the details of the grid in its JSON logs
       # - MCLOUD_LOG_LEVEL=FINE
     # not published: the users reach it through /mcloud of stf-proxy, the nodes register through its port 4446

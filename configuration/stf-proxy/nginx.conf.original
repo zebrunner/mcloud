@@ -43,6 +43,18 @@ http {
     default $proxy_protocol_addr;
   }
 
+  # how a node reached the grid, for the grid (X-MCloud-Node-Transport, README.md#grid-of-the-nodes): the relay of the
+  # WireGuard tunnel (the PROXY protocol of the port 4447), the plain port 4446 otherwise; on the server of STF_URL tls
+  # over https (also from a trusted proxy in front with https), plain over http. Never a header of the node
+  map $proxy_protocol_addr $node_transport {
+    "" plain;
+    default wireguard;
+  }
+  map $forwarded_proto $node_transport_stf {
+    https tls;
+    default plain;
+  }
+
   # HSTS over https only: the browsers keep to https for a year; not includeSubDomains, the other sites of the domain
   # are not MCloud. Every add_header of the security headers below sends it, nginx skips an empty value
   map $forwarded_proto $hsts {
@@ -490,6 +502,32 @@ http {
       rewrite /stf /;
     }
 
+    # the registration of Appium over the TLS of this server (README.md#grid-of-the-nodes): the nodes without the WireGuard
+    # tunnel register here, the node token stays encrypted; the grid checks the node token as on the port 4446
+    location = /grid/register {
+      limit_except POST {
+        deny all;
+      }
+      client_max_body_size 1m;
+      set $upstream_grid mcloud-grid:4444;
+      proxy_pass http://$upstream_grid;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-MCloud-Node-Transport $node_transport_stf;
+    }
+
+    # the check of a registered node over TLS: GET /grid/api/proxy?id=<node url>
+    location = /grid/api/proxy {
+      limit_except GET {
+        deny all;
+      }
+      set $upstream_grid mcloud-grid:4444;
+      proxy_pass http://$upstream_grid;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-MCloud-Node-Transport $node_transport_stf;
+    }
+
     location /grid {
         root   /usr/share/nginx/html;
     }
@@ -505,7 +543,9 @@ http {
   }
 
   # the grid of the nodes (AGENTS_ADDRESS:4446, the grid of the join string): the registration of Appium only, the
-  # grid checks the node token of it. The hub and the console are /mcloud of the server above, for the users of STF
+  # grid checks the node token of it. The hub and the console are /mcloud of the server above, for the users of STF.
+  # Plain HTTP: the nodes of the WireGuard tunnel register here (encrypted by the tunnel), the other ones over the TLS of
+  # the server above; the plain registration without the tunnel is deprecated (README.md#grid-of-the-nodes)
   server {
     listen 4446;
     # with the WireGuard tunnel of the nodes: the relay of the service wireguard, through the loopback address of the
@@ -517,10 +557,12 @@ http {
     resolver_timeout 10s;
 
     location = /grid/register {
+      client_max_body_size 1m;
       set $upstream_grid mcloud-grid:4444;
       proxy_pass http://$upstream_grid;
       proxy_set_header X-Real-IP $node_addr;
       proxy_set_header X-Forwarded-For $node_addr;
+      proxy_set_header X-MCloud-Node-Transport $node_transport;
     }
 
     # the check of a registered node: GET /grid/api/proxy?id=<node url>
@@ -532,6 +574,7 @@ http {
       proxy_pass http://$upstream_grid;
       proxy_set_header X-Real-IP $node_addr;
       proxy_set_header X-Forwarded-For $node_addr;
+      proxy_set_header X-MCloud-Node-Transport $node_transport;
     }
 
     location / {
