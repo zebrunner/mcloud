@@ -594,6 +594,13 @@ doctor_api() {
     doctor_fail "The grid does not answer on $(agents_ip):4446 (HTTP ${code:-000}): the nodes can't register Appium." \
       "docker logs mcloud-grid; docker logs stf-proxy; ./zebrunner.sh start"
   fi
+  # the nodes of an earlier release get their node token back from the grid, a plain registration without the tunnel
+  # sends it unencrypted (README.md#grid-of-the-nodes)
+  if [[ "$(doctor_value .env NODE_LEGACY_REGISTRATION)" == "false" ]]; then
+    doctor_ok "The grid takes the nodes with a hub token over TLS or the WireGuard tunnel only (NODE_LEGACY_REGISTRATION=false)"
+  else
+    ui_info "The grid also takes the nodes of earlier releases and the plain registrations without the tunnel (deprecated): set NODE_LEGACY_REGISTRATION=false in .env once every node is updated, then ./zebrunner.sh restart (README.md#grid-of-the-nodes)."
+  fi
 }
 
 # closed_ports <host> <ports>: the ports of the list that do not accept a connection on the host, comma separated

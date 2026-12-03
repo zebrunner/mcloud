@@ -1035,7 +1035,7 @@ if docker compose version > /dev/null 2>&1; then
       <(docker compose --profile adb-relay config --services | sort))"
   # the variables of the grid, sorted; none of the secrets of STF, the secret of stf-proxy for the grid only
   check "the grid gets none of the secrets of variables.env" \
-    "CHECK_APPIUM_STATUS GRID_AUTH_SECRET GRID_NEW_SESSION_WAIT_TIMEOUT PLAYWRIGHT_ENABLED STF_TOKEN STF_URL" \
+    "CHECK_APPIUM_STATUS GRID_AUTH_SECRET GRID_NEW_SESSION_WAIT_TIMEOUT NODE_LEGACY_REGISTRATION PLAYWRIGHT_ENABLED STF_TOKEN STF_URL" \
     "$(cd "$MCLOUD" && docker compose config --format json | python3 -c 'import json, sys
 print(" ".join(sorted(json.load(sys.stdin)["services"]["mcloud-grid"]["environment"])))')"
 else
