@@ -180,7 +180,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `BACKUP_AGE_RECIPIENTS` | | the public keys of age `backup` also encrypts the backup for, separated by commas only, all post-quantum (`age1pq1...`) or all classic (`age1...`, ssh); empty: no encrypted archive, see [Encrypted backup](#encrypted-backup); the value of the previous setup is kept |
 | `BACKUP_KEEP` | `7` | the newest encrypted archives kept in `backup/encrypted`, see [Encrypted backup](#encrypted-backup); the value of the previous setup is kept |
 | `LOG_MAX_SIZE`, `LOG_MAX_FILE` | `50m`, `5` | the rotation of the logs of every service (the json-file driver of docker): the size of a file and the number of the files; the values of the previous setup are kept |
-| `TAG_NGINX` | `1.31.7` | the tag of `nginx` |
+| `TAG_NGINX` | `1.31.10` | the tag of `nginx` |
 | `TAG_ALPINE` | `3.24.4` | the tag of `alpine` (the services `wireguard` and `acme`, the archives of the volumes of the MDM, age of the [encrypted backup](#encrypted-backup) on a server without it) |
 | `TAG_SELENIUM_HUB` | `3.1-develop-latest` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
 | `TAG_RETHINKDB` | `2.4.4-bookworm-slim` | the tag of `rethinkdb` |
