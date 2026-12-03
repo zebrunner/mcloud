@@ -59,22 +59,68 @@ mdm_state_volumes() {
   echo "$found"
 }
 
-# mdm_check: succeeds when the MDM runs (MDM_ENABLED=true of .env with an https STF_URL); the problems are reported
+# MDM_EARLIER_DEFAULTS: the settings of .env.original whose default became the safe one, with the value of an earlier
+# MCloud: an MDM that ran with it keeps it (its devices and nodes may need it), the doctor warns while it is on
+# (README.md#mdm); a new MDM gets the default
+MDM_EARLIER_DEFAULTS="MDM_ENFORCE_NODE_BINDING=false MDM_ANDROID_SHARED_SECRET_ALLOWED=true MDM_ANDROID_LEGACY_SETUP=true"
+
+# mdm_ran_before: the MDM of this folder has state (a volume of MDM_STATE_VOLUMES exists): it ran before
+mdm_ran_before() {
+  [[ -n "$(mdm_state_volumes)" ]]
+}
+
+# mdm_earlier_value <name>: the value of a setting of MDM_EARLIER_DEFAULTS in an earlier MCloud, nothing for another one
+mdm_earlier_value() {
+  local pair
+  for pair in $MDM_EARLIER_DEFAULTS; do
+    if [[ "${pair%%=*}" == "$1" ]]; then
+      echo "${pair#*=}"
+    fi
+  done
+}
+
+# mdm_keep_earlier <previous .env>: the setup wrote the defaults of .env.original; a setting of MDM_EARLIER_DEFAULTS the
+# previous .env had not gets its earlier value when the MDM ran before
+mdm_keep_earlier() {
+  local pair
+  [[ -n "$1" ]] || return 0
+  for pair in $MDM_EARLIER_DEFAULTS; do
+    if ! grep -q "^${pair%%=*}=" <<< "$1" && mdm_ran_before; then
+      set_line .env "$pair"
+    fi
+  done
+}
+
 # mdm_env_keys: the settings of the MDM and the tags of its images of .env.original that the .env of an earlier MCloud
-# has not (docker compose reads the tags of the profile mdm even when it is off), with their defaults
+# has not (docker compose reads the tags of the profile mdm even when it is off), with their defaults; the earlier
+# value of a setting of MDM_EARLIER_DEFAULTS for an MDM that ran before
 mdm_env_keys() {
   local line
+  local earlier
+  local ran=""
   [[ -f .env && -f .env.original ]] || return 0
   if [[ -s .env && -n "$(tail -c 1 .env)" ]]; then
     echo >> .env
   fi
   while IFS= read -r line; do
     if ! grep -q "^${line%%=*}=" .env; then
+      earlier="$(mdm_earlier_value "${line%%=*}")"
+      if [[ -n "$earlier" && -z "$ran" ]]; then
+        ran=no
+        if mdm_ran_before < /dev/null; then
+          ran=yes
+        fi
+      fi
+      if [[ -n "$earlier" && "$ran" == "yes" ]]; then
+        line="${line%%=*}=${earlier}"
+      fi
       printf '%s\n' "$line" >> .env
     fi
   done < <(grep -E '^(MDM_[A-Z_]+|TAG_MDM[A-Z_]*|TAG_NANOHUB|TAG_HMDM)=' .env.original)
 }
 
+# mdm_check [setup]: succeeds when the MDM runs (MDM_ENABLED=true of .env with an https STF_URL); the problems are
+# reported (the setup: not the STF_TOKEN that ./zebrunner.sh start makes)
 mdm_check() {
   local enabled
   local url
@@ -100,10 +146,10 @@ mdm_check() {
     echo_warning "MDM_SITE_ADDRESSES of .env has no address: no device and no node reaches the MDM. Set the fixed public addresses of the sites of the devices (README.md#mdm)."
   fi
   case "$(mdm_setting MDM_ENFORCE_NODE_BINDING)" in
-  "" | false) ;;
-  true)
+  false) ;;
+  "" | true)
     stf_token="$(sed -n "s/^STF_TOKEN=//p" variables.env 2> /dev/null | tail -n 1)"
-    if [[ -z "${stf_token//[\'\"]/}" ]]; then
+    if [[ -z "${stf_token//[\'\"]/}" && "${1:-}" != "setup" ]]; then
       echo_warning "MDM_ENFORCE_NODE_BINDING=true needs STF_TOKEN of variables.env (mcloud-mdm asks STF for the node of each device, ./zebrunner.sh start makes it): mcloud-mdm does not start without it (README.md#mdm)."
     fi
     ;;
@@ -115,6 +161,12 @@ mdm_check() {
   "" | true | false) ;;
   *)
     echo_warning "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is '$(mdm_setting MDM_ANDROID_SHARED_SECRET_ALLOWED)', not true or false: mcloud-mdm does not start (README.md#mdm)."
+    ;;
+  esac
+  case "$(mdm_setting MDM_ANDROID_LEGACY_SETUP)" in
+  "" | true | false) ;;
+  *)
+    echo_warning "MDM_ANDROID_LEGACY_SETUP of .env is '$(mdm_setting MDM_ANDROID_LEGACY_SETUP)', not true or false: mcloud-mdm does not start (README.md#mdm)."
     ;;
   esac
   if [[ ! -f "$MDM_AGENT_APK" ]]; then
@@ -437,14 +489,14 @@ mdm_mqtt_conf() {
   echo "}"
 }
 
-# write_mdm: everything of the MDM for the settings of .env; MDM_ON=1 when it runs (the profile mdm), read by
+# write_mdm [setup]: everything of the MDM for the settings of .env; MDM_ON=1 when it runs (the profile mdm), read by
 # zebrunner.sh
 # shellcheck disable=SC2034
 MDM_ON=""
 write_mdm() {
   MDM_ON=""
   mdm_env_keys
-  if mdm_check; then
+  if mdm_check "${1:-}"; then
     write_mdm_env || return 1
     write_mdm_service_envs || return 1
     write_mdm_proxy on || return 1

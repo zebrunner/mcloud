@@ -450,10 +450,12 @@ services:
       - HMDM_URL=http://mcloud-mdm-hmdm:8080
       - HMDM_MQTT_PORT=${MDM_MQTT_PORT:-31443}
       # true: the MDM calls of a node act on its own devices only (X-MCloud-Node of stf-proxy, the node of STF)
-      - MDM_ENFORCE_NODE_BINDING=${MDM_ENFORCE_NODE_BINDING:-false}
-      # false once every Android agent has the secret of its device (MDM_ANDROID_DEVICE_KEY of mdm.env): the shared
-      # secret of Headwind MDM is refused then
-      - MDM_ANDROID_SHARED_SECRET_ALLOWED=${MDM_ANDROID_SHARED_SECRET_ALLOWED:-true}
+      - MDM_ENFORCE_NODE_BINDING=${MDM_ENFORCE_NODE_BINDING:-true}
+      # false: every Android agent has the secret of its device (MDM_ANDROID_DEVICE_KEY of mdm.env), the shared secret
+      # of Headwind MDM is refused
+      - MDM_ANDROID_SHARED_SECRET_ALLOWED=${MDM_ANDROID_SHARED_SECRET_ALLOWED:-false}
+      # false: the setup of an Android agent never puts its secret into a command line of the device (the staged form)
+      - MDM_ANDROID_LEGACY_SETUP=${MDM_ANDROID_LEGACY_SETUP:-false}
       # the gateway of the agents is the device listener; their MQTT (mcloud-mdm-mqtt) the MQTT proxy, to the broker
       # of Headwind MDM
       - MDM_ANDROID_MQTT_LISTEN=:1883

@@ -141,6 +141,8 @@ setup() {
   replace .env "STF_URL=http://localhost:8082" "STF_URL=${url}"
   replace .env "STF_PORT=8082" "STF_PORT=${ZBR_MCLOUD_PORT}"
   keep_env "$previous_env"
+  # the settings of the MDM whose default became the safe one: an MDM that ran keeps the earlier value (README.md#mdm)
+  mdm_keep_earlier "$previous_env"
   if [[ -n "$WG_ANSWER" ]]; then
     set_line .env "NODES_WIREGUARD=${WG_ANSWER}"
   fi
@@ -229,7 +231,7 @@ setup() {
   fi
 
   # the MDM of MDM_ENABLED of .env (README.md#mdm): its secrets and the locations of stf-proxy
-  write_mdm || abort_setup
+  write_mdm setup || abort_setup
 
   # the user input for the next setup
   export_settings
