@@ -719,11 +719,30 @@ doctor_wireguard() {
   done <<< "$nodes"
 }
 
-# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents
+# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents and their setup
 doctor_mdm() {
   ui_section "MDM" "" "README.md#mdm"
   doctor_mdm_binding
   doctor_mdm_android
+  doctor_mdm_legacy_setup
+}
+
+# doctor_mdm_legacy_setup: MDM_ANDROID_LEGACY_SETUP, the setup of the Android agents with their secret in a command line
+# of the device (README.md#secrets-of-the-android-agents)
+doctor_mdm_legacy_setup() {
+  case "$(doctor_value .env MDM_ANDROID_LEGACY_SETUP)" in
+  "" | false)
+    doctor_ok "MDM_ANDROID_LEGACY_SETUP=false: the secrets of the Android agents go into no command line of their devices"
+    ;;
+  true)
+    doctor_warn "MDM_ANDROID_LEGACY_SETUP=true: the setup and the release of the Android agents may put their secret (and the shared secret of Headwind MDM) into a command line of the device, readable by the remote debug of its users while it runs." \
+      "MDM_ANDROID_LEGACY_SETUP=false of .env once every node has the staged setup (mcloud-agent) and no Android 8 device is enrolled with it, then ./zebrunner.sh restart (README.md#secrets-of-the-android-agents)"
+    ;;
+  *)
+    doctor_fail "MDM_ANDROID_LEGACY_SETUP of .env is '$(doctor_value .env MDM_ANDROID_LEGACY_SETUP)', not true or false: mcloud-mdm does not start." \
+      "set it to true or false, then ./zebrunner.sh restart"
+    ;;
+  esac
 }
 
 # doctor_mdm_android: the secrets of the Android agents (README.md#mdm): mcloud-mdm -android-agents of the running
@@ -760,9 +779,13 @@ doctor_mdm_android() {
     doctor_warn "${first}; to enroll again: ${rest}" "./zebrunner.sh mdm enroll <devices> of mcloud-agent on their nodes (the agent 6.40.2-mcloud+)"
   else
     doctor_ok "$first"
-    if [[ "$allowed" != "false" ]]; then
-      ui_info "Every Android agent has the secret of its device: MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env refuses the shared secret (README.md#mdm)."
-    fi
+  fi
+  if [[ "$allowed" == "true" && -z "$rest" ]]; then
+    doctor_warn "MDM_ANDROID_SHARED_SECRET_ALLOWED=true and every Android agent has the secret of its device: the shared secret of Headwind MDM is still accepted." \
+      "MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env refuses the shared secret, then ./zebrunner.sh restart (README.md#secrets-of-the-android-agents)"
+  elif [[ "$allowed" == "true" ]]; then
+    doctor_warn "MDM_ANDROID_SHARED_SECRET_ALLOWED=true: the Android agents not enrolled again keep the shared secret of Headwind MDM, the same on all of them." \
+      "enroll them again, then MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env and ./zebrunner.sh restart (README.md#secrets-of-the-android-agents)"
   fi
 }
 
@@ -771,11 +794,12 @@ doctor_mdm_android() {
 doctor_mdm_binding() {
   local logs
   case "$(doctor_value .env MDM_ENFORCE_NODE_BINDING)" in
-  "" | false)
-    ui_info "MDM_ENFORCE_NODE_BINDING is off: every node acts on the MDM of every device (README.md#mdm)."
+  false)
+    doctor_warn "MDM_ENFORCE_NODE_BINDING=false: every node acts on the MDM of every device (enroll, rename, release) and gets the secrets of every Android agent." \
+      "MDM_ENFORCE_NODE_BINDING=true of .env (an STF and mcloud-mdm with the binding), then ./zebrunner.sh restart (README.md#node-binding-of-the-mdm)"
     return 0
     ;;
-  true) ;;
+  "" | true) ;;
   *)
     doctor_fail "MDM_ENFORCE_NODE_BINDING of .env is '$(doctor_value .env MDM_ENFORCE_NODE_BINDING)', not true or false: mcloud-mdm does not start." \
       "set it to true or false, then ./zebrunner.sh restart"

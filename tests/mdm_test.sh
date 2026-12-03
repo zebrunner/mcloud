@@ -72,10 +72,13 @@ SETUP_ANSWERS="https\nmcloud.example.com\n443\ny\n\n\ny\nmock\ny\nn\nn\n"
 section "the MDM is off by default"
 zbr "$SETUP_ANSWERS" setup > /dev/null
 check "MDM_ENABLED is false in .env.original" "false" "$(sed -n 's/^MDM_ENABLED=//p' "${REPO}/.env.original")"
-check "MDM_ENFORCE_NODE_BINDING is false in .env.original" "false" \
-  "$(sed -n 's/^MDM_ENFORCE_NODE_BINDING=//p' "${REPO}/.env.original")"
-check_contains "mcloud-mdm gets MDM_ENFORCE_NODE_BINDING, false by default" \
-  "- MDM_ENFORCE_NODE_BINDING=\${MDM_ENFORCE_NODE_BINDING:-false}" "$(cat "${REPO}/docker-compose.yml")"
+check "the safe defaults of .env.original: the binding of the nodes, no shared secret, no secret in a command line" \
+  "true:false:false" "$(cd "$REPO" && printf '%s:%s:%s' "$(sed -n 's/^MDM_ENFORCE_NODE_BINDING=//p' .env.original)" \
+    "$(sed -n 's/^MDM_ANDROID_SHARED_SECRET_ALLOWED=//p' .env.original)" "$(sed -n 's/^MDM_ANDROID_LEGACY_SETUP=//p' .env.original)")"
+for default in MDM_ENFORCE_NODE_BINDING:-true MDM_ANDROID_SHARED_SECRET_ALLOWED:-false MDM_ANDROID_LEGACY_SETUP:-false; do
+  check_contains "mcloud-mdm gets ${default%%:*}, ${default#*-} by default" \
+    "- ${default%%:*}=\${${default}}" "$(cat "${REPO}/docker-compose.yml")"
+done
 check "the setup writes no mdm.env" "no" "$(exists mdm.env)"
 check "the setup writes no location of the MDM" "" "$(ls "${MCLOUD}/${PROXY}"/*.conf 2> /dev/null)"
 reset_calls
@@ -178,10 +181,11 @@ check_contains "a running stf-proxy reads the new locations" "exec|stf-proxy|ngi
 
 section "the access token of STF"
 check "no STF_TOKEN: no API of STF" "" "$(value mdm.env MDM_STF_URL)"
-check_not_contains "the node binding is off by default" "MDM_ENFORCE_NODE_BINDING" "$output"
-setting MDM_ENFORCE_NODE_BINDING true
-check_contains "MDM_ENFORCE_NODE_BINDING=true without STF_TOKEN is reported" \
-  "MDM_ENFORCE_NODE_BINDING=true needs STF_TOKEN of variables.env" "$(zbr "" start)"
+check_contains "the node binding is on by default: start reports a missing STF_TOKEN" \
+  "MDM_ENFORCE_NODE_BINDING=true needs STF_TOKEN of variables.env" "$output"
+check_not_contains "the setup does not: start makes STF_TOKEN" "MDM_ENFORCE_NODE_BINDING" "$(zbr "$SETUP_ANSWERS" setup)"
+setting MDM_ENFORCE_NODE_BINDING false
+check_not_contains "the node binding off needs no STF_TOKEN" "MDM_ENFORCE_NODE_BINDING" "$(zbr "" start)"
 setting MDM_ENFORCE_NODE_BINDING yes
 check_contains "an invalid MDM_ENFORCE_NODE_BINDING is reported" \
   "MDM_ENFORCE_NODE_BINDING of .env is 'yes', not true or false: mcloud-mdm does not start" "$(zbr "" start)"
@@ -192,7 +196,11 @@ setting MDM_ENFORCE_NODE_BINDING false
 setting MDM_ANDROID_SHARED_SECRET_ALLOWED maybe
 check_contains "an invalid MDM_ANDROID_SHARED_SECRET_ALLOWED is reported" \
   "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is 'maybe', not true or false: mcloud-mdm does not start" "$(zbr "" start)"
-setting MDM_ANDROID_SHARED_SECRET_ALLOWED true
+setting MDM_ANDROID_SHARED_SECRET_ALLOWED false
+setting MDM_ANDROID_LEGACY_SETUP sometimes
+check_contains "an invalid MDM_ANDROID_LEGACY_SETUP is reported" \
+  "MDM_ANDROID_LEGACY_SETUP of .env is 'sometimes', not true or false: mcloud-mdm does not start" "$(zbr "" start)"
+setting MDM_ANDROID_LEGACY_SETUP false
 check "STF_TOKEN of variables.env goes to mcloud-mdm" "http://stf-api:3000|stf-token-123" "$(value mdm.env MDM_STF_URL)|$(value mdm.env MDM_STF_TOKEN)"
 check "the token of STF goes to mcloud-mdm only" "configuration/mdm/env/mcloud-mdm.env" \
   "$(cd "$MCLOUD" && grep -l stf-token-123 configuration/mdm/env/*.env)"
@@ -307,8 +315,21 @@ zbr "" start > /dev/null
 check "start adds the tags of the images of the MDM to the .env of an earlier MCloud" "0.1-develop-latest:0.2.0:9101" \
   "$(value .env TAG_MDM):$(value .env TAG_NANOHUB):$(value .env MDM_ADMIN_PORT)"
 check "start keeps the settings of .env" "true:203.0.113.10" "$(value .env MDM_ENABLED):$(value .env MDM_SITE_ADDRESSES)"
-check "start adds MDM_ENFORCE_NODE_BINDING=false to the .env of an earlier MCloud" "false" \
-  "$(value .env MDM_ENFORCE_NODE_BINDING)"
+check "start adds the safe defaults to the .env of an earlier MCloud whose MDM never ran" "true:false:false" \
+  "$(value .env MDM_ENFORCE_NODE_BINDING):$(value .env MDM_ANDROID_SHARED_SECRET_ALLOWED):$(value .env MDM_ANDROID_LEGACY_SETUP)"
+grep -vE '^(MDM_ENFORCE|MDM_ANDROID)' "${WORK}/env.current" > "${MCLOUD}/.env"
+printf '%s\n' mcloud_mcloud-mdm-data > "${WORK}/volumes"
+zbr "" start > /dev/null
+check "an MDM that ran keeps the earlier values (the doctor warns)" "false:true:true" \
+  "$(value .env MDM_ENFORCE_NODE_BINDING):$(value .env MDM_ANDROID_SHARED_SECRET_ALLOWED):$(value .env MDM_ANDROID_LEGACY_SETUP)"
+setting MDM_ENFORCE_NODE_BINDING true
+zbr "" start > /dev/null
+check "a value of .env is kept" "true" "$(value .env MDM_ENFORCE_NODE_BINDING)"
+grep -v '^MDM_ANDROID_LEGACY_SETUP=' "${MCLOUD}/.env" > "${WORK}/env.old" && cp "${WORK}/env.old" "${MCLOUD}/.env"
+zbr "$SETUP_ANSWERS" setup > /dev/null
+check "the setup of an MDM that ran keeps the earlier value of a new setting and the values of .env" "true:true:true" \
+  "$(value .env MDM_ENFORCE_NODE_BINDING):$(value .env MDM_ANDROID_SHARED_SECRET_ALLOWED):$(value .env MDM_ANDROID_LEGACY_SETUP)"
+rm -f "${WORK}/volumes"
 check "every setting once" "1" "$(grep -c '^MDM_ENABLED=' "${MCLOUD}/.env")"
 cp "${WORK}/env.current" "${MCLOUD}/.env"
 conf="${MCLOUD}/configuration/stf-proxy/nginx.conf"
