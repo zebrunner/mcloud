@@ -143,6 +143,7 @@ printf '%s\n' 'events {}' 'http {' '  server {' '    listen 3000;' \
   '    location / {' \
   '      default_type text/plain;' \
   '      if ($arg_id = "echo") { return 200 "node real=[$http_x_real_ip] for=[$http_x_forwarded_for]\n"; }' \
+  '      if ($arg_id = "transport") { return 200 "grid $request_method $uri transport=[$http_x_mcloud_node_transport] real=[$http_x_real_ip] for=[$http_x_forwarded_for] auth=[$http_x_mcloud_auth]\n"; }' \
   '      return 200 "grid $request_method $request_uri upgrade=[$http_upgrade] connection=[$http_connection] agent=[$http_user_agent] auth=[$http_x_mcloud_auth] user=[$http_x_mcloud_user] admin=[$http_x_mcloud_admin] token=[$http_x_mcloud_token] authorization=[$http_authorization] cookie=[$http_cookie]\n";' \
   '    }' '  }' '}' > "${FAKE}/nginx.conf"
 docker network create --subnet 172.31.250.0/24 stf-proxy-test > /dev/null
@@ -297,6 +298,37 @@ check "the relay of the tunnel: the paths of the grid of the nodes only" "403" \
   "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --haproxy-protocol http://127.0.0.1:18447/wd/hub/status)"
 check "the listener of the relay takes no connection without the PROXY protocol" "000" \
   "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:18447/grid/api/proxy?id=echo')"
+
+section "the grid of the nodes over TLS"
+# the registration of Appium on the server of STF_URL: http in this setup (plain), https of the trusted proxy in front (tls)
+transport_spoofed=("${spoofed[@]}" -H "X-MCloud-Node-Transport: wireguard")
+check "the registration on the server of STF_URL goes to the grid, http is plain" \
+  "grid POST /grid/register transport=[plain] real=[${peer}] for=[${peer}] auth=[]" \
+  "$(body '/grid/register?id=transport' -X POST --data '{}' "${transport_spoofed[@]}")"
+check "the registration behind the trusted proxy with https is tls" \
+  "grid POST /grid/register transport=[tls] real=[${peer}] for=[${peer}] auth=[]" \
+  "$(curl -s --max-time 10 -X POST --data '{}' "${transport_spoofed[@]}" "${FRONT_URL}/grid/register?id=transport")"
+check "the check of a registered node on the server of STF_URL goes to the grid" \
+  "grid GET /grid/api/proxy transport=[tls] real=[${peer}] for=[${peer}] auth=[]" \
+  "$(curl -s --max-time 10 "${transport_spoofed[@]}" "${FRONT_URL}/grid/api/proxy?id=transport")"
+for request in "GET /grid/register" "POST /grid/api/proxy" "PUT /grid/register"; do
+  # the method and the path of the request
+  # shellcheck disable=SC2086
+  check "${request} on the server of STF_URL is refused" "403" "$(http_code "${request#* }" -X "${request%% *}")"
+done
+check "a registration of more than 1 MiB is refused" "413" \
+  "$(head -c 1100000 /dev/zero | tr '\0' 'x' | http_code /grid/register -X POST --data-binary @-)"
+check "the registration on the port of the nodes is plain, whatever the node sends" \
+  "grid POST /grid/register transport=[plain] real=[${peer}] for=[${peer}] auth=[]" \
+  "$(curl -s --max-time 10 -X POST --data '{}' "${transport_spoofed[@]}" 'http://127.0.0.1:18446/grid/register?id=transport')"
+if curl --help all 2> /dev/null | grep -q -- --haproxy-clientip; then
+  check "the registration through the relay of the tunnel is wireguard" \
+    "grid POST /grid/register transport=[wireguard] real=[10.234.0.7] for=[10.234.0.7] auth=[]" \
+    "$(curl -s --max-time 10 --haproxy-protocol --haproxy-clientip 10.234.0.7 -X POST --data '{}' \
+      -H "X-MCloud-Node-Transport: tls" 'http://127.0.0.1:18447/grid/register?id=transport')"
+else
+  skip_check "the registration through the relay of the tunnel is wireguard" "curl without --haproxy-clientip (8.2+)"
+fi
 
 section "internal routes of the registry"
 for path in /api/v1/zebrunner/nodes/keys /api/v1/zebrunner/nodes/token /API/V1/Zebrunner/Nodes/keys/ \
