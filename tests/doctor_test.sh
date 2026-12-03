@@ -169,6 +169,17 @@ fi
 check "doctor changes nothing" "" "$(calls docker | grep -vE '^(version|compose|info|network\|inspect|ps|inspect)\|')"
 check_not_contains "nothing of the WireGuard tunnel without it" "WireGuard" "$OUT"
 
+section "the registration of the nodes"
+healthy
+zbr doctor
+check_contains "the legacy registration of the nodes is told" \
+  "The grid also takes the nodes of earlier releases and the plain registrations without the tunnel (deprecated)" "$OUT"
+set_value .env NODE_LEGACY_REGISTRATION false
+zbr doctor
+check_contains "the grid without the legacy registration" \
+  "The grid takes the nodes with a hub token over TLS or the WireGuard tunnel only (NODE_LEGACY_REGISTRATION=false)" "$OUT"
+check "the grid without the legacy registration: the status" "0" "$STATUS"
+
 section "the host"
 healthy
 touch "${WORK}/docker-down"
