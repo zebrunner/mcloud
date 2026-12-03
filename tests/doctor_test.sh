@@ -506,8 +506,10 @@ healthy
 zbr doctor
 check_not_contains "no MDM: no group MDM" "MDM_ENFORCE_NODE_BINDING" "$OUT"
 set_value .env MDM_ENABLED true
+set_value .env MDM_ENFORCE_NODE_BINDING false
 zbr doctor
-check_contains "the binding off is a fact" "MDM_ENFORCE_NODE_BINDING is off: every node acts on the MDM of every device" "$OUT"
+check_contains "the binding off is a warning" "MDM_ENFORCE_NODE_BINDING=false: every node acts on the MDM of every device" "$OUT"
+check_contains "with its fix" "MDM_ENFORCE_NODE_BINDING=true of .env" "$OUT"
 set_value .env MDM_ENFORCE_NODE_BINDING yes
 zbr doctor
 check_contains "an invalid value fails" "MDM_ENFORCE_NODE_BINDING of .env is 'yes', not true or false" "$OUT"
@@ -545,6 +547,7 @@ reset_calls
 section "the secrets of the Android agents"
 healthy
 set_value .env MDM_ENABLED true
+set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED true
 zbr doctor
 check_contains "an mcloud-mdm without the gateway fails" "mcloud-mdm of TAG_MDM has no gateway of the Android agents" "$OUT"
 check "the summary is read in mcloud-mdm" "exec|mcloud-mdm|/opt/zebrunner/mcloud-mdm|-android-agents" "$(calls docker | grep '^exec|mcloud-mdm')"
@@ -566,7 +569,12 @@ check_contains "every agent with its own secret" "android agents: 4 device secre
 check_not_contains "nothing to switch off" "refuses the shared secret" "$OUT"
 set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED true
 zbr doctor
-check_contains "the hint to refuse the shared secret" "MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env refuses the shared secret" "$OUT"
+check_contains "the shared secret still allowed is a warning" "MDM_ANDROID_SHARED_SECRET_ALLOWED=true and every Android agent has the secret of its device" "$OUT"
+check_contains "the fix refuses the shared secret" "MDM_ANDROID_SHARED_SECRET_ALLOWED=false of .env refuses the shared secret" "$OUT"
+printf '%s\n' 'android agents: 3 device secret, 0 previous device key, 1 shared secret, 0 not seen (MDM_ANDROID_DEVICE_KEY set, the shared secret allowed)' \
+  'SER1 shared agent=6.40.1-mcloud seen=2026-11-28T10:00:00Z' > "${WORK}/mdm-agents"
+zbr doctor
+check_contains "agents on the shared secret: the warning of the setting too" "MDM_ANDROID_SHARED_SECRET_ALLOWED=true: the Android agents not enrolled again keep the shared secret" "$OUT"
 echo "android agents: mcloud-mdm does not answer: connection refused" > "${WORK}/mdm-agents"
 echo 1 > "${WORK}/mdm-agents.status"
 zbr doctor
@@ -574,7 +582,18 @@ check_contains "an mcloud-mdm that does not answer" "The secrets of the Android 
 set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED maybe
 zbr doctor
 check_contains "an invalid value fails" "MDM_ANDROID_SHARED_SECRET_ALLOWED of .env is 'maybe', not true or false" "$OUT"
-set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED true
+set_value .env MDM_ANDROID_SHARED_SECRET_ALLOWED false
+
+section "the setup of the Android agents with a command line"
+zbr doctor
+check_contains "no secret in a command line by default" "MDM_ANDROID_LEGACY_SETUP=false: the secrets of the Android agents go into no command line" "$OUT"
+set_value .env MDM_ANDROID_LEGACY_SETUP true
+zbr doctor
+check_contains "the opt-in is a warning" "MDM_ANDROID_LEGACY_SETUP=true: the setup and the release of the Android agents may put their secret" "$OUT"
+set_value .env MDM_ANDROID_LEGACY_SETUP often
+zbr doctor
+check_contains "an invalid value fails" "MDM_ANDROID_LEGACY_SETUP of .env is 'often', not true or false" "$OUT"
+set_value .env MDM_ANDROID_LEGACY_SETUP false
 set_value .env MDM_ENABLED false
 reset_calls
 
