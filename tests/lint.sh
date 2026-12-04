@@ -21,6 +21,8 @@ dockerfiles=(Dockerfile)
 tools=()
 # the checksums of the shared files written by the sync of mcloud-conventions, empty in mcloud-conventions itself
 manifest=.mcloud-conventions
+# the release in work (CONVENTIONS.md#versions), empty in mcloud-conventions itself (its releases are the tags v1, v2)
+version_file=VERSION
 
 # project_checks: the sections of the project, after markdown; they may add rendered scripts to scripts
 # (the default, tests/lint_project.sh usually redefines it)
@@ -104,6 +106,16 @@ check_contains "README links LICENSE" "[Apache License 2.0](LICENSE)" "$(cat REA
 # the headings of level 2 outside of the code blocks
 check "the last section of README is License" "## License" \
   "$(awk '/^(```|~~~)/ { code = !code } !code && /^## / { last = $0 } END { print last }' README.md 2> /dev/null)"
+
+section "version"
+if [[ -n "$version_file" ]]; then
+  # one line, the version only: the tag of the next release (CONVENTIONS.md#versions)
+  version="$(cat "$version_file" 2> /dev/null)"
+  check "${version_file} is the release in work, e.g. 3.1" "" \
+    "$([[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || echo "${version_file}: '${version}' is not a version (CONVENTIONS.md#versions)")"
+else
+  pass "no release in work: the releases are the tags of the major versions"
+fi
 
 project_checks
 
