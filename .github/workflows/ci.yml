@@ -3,9 +3,11 @@ name: CI
 
 on:
   push:
-    branches: [develop, main, master]
+    branches: [develop, main]
+    # a tag <VERSION> on main is a release (CONVENTIONS.md#versions)
+    tags: ["[0-9]*"]
   pull_request:
-    branches: [develop, main, master]
+    branches: [develop, main]
   workflow_dispatch:
 # a new push to a pull request cancels its outdated run, runs of the branches themselves are kept
 concurrency:
@@ -124,3 +126,11 @@ jobs:
         with:
           name: junit-docker
           path: ${{ runner.temp }}/junit/
+
+  # the GitHub release of a tag after all the checks and the image (CONVENTIONS.md#versions)
+  release:
+    needs: [lint, private-values, tests, docker]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    uses: zebrunner/mcloud-conventions/.github/workflows/release.yml@v1
