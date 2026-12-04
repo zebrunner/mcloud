@@ -1,171 +1,660 @@
+---
+# The services of MCloud: STF, the grid and the nginx in front of them (README.md).
+# The image tags and the ports come from .env, the settings of the services from variables.env:
+# ./zebrunner.sh setup writes both from their *.original files, the variables of the grid from variables.env into
+# grid.env (setup and start).
 networks:
   default:
     name: infra
     external: true
+  # the MDM services and the services of MCloud they talk to (stf-proxy, stf-api), apart from the containers of the
+  # devices of infra (README.md#mdm)
+  mdm:
+    name: mcloud-mdm
+  # the databases of the MDM: no other container, no internet
+  mdm-db:
+    name: mcloud-mdm-db
+    internal: true
+
+# the logs of every service are rotated: the default json-file driver of docker keeps them all (LOG_MAX_SIZE, LOG_MAX_FILE of .env)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-50m}"
+    max-file: "${LOG_MAX_FILE:-5}"
+
+# The secrets of variables.env (README.md#files-and-secrets): every STF unit reads variables.env, and its environment
+# empties the secrets it does not use (tests/compose_env_test.sh lists them per service). production: the errors answer
+# no stack trace; the access token of the admin (STF_TOKEN: the grid, adb-relay, wireguard, the MDM), the secret of the
+# grid and the private key of the WireGuard tunnel are of no STF unit
+x-stf-environment: &stf-environment
+  NODE_ENV: production
+  STF_TOKEN: ""
+  GRID_AUTH_SECRET: ""
+  NODES_WG_PRIVATE_KEY: ""
+# the passwords of the sign-ins: stf-auth only
+x-no-sign-in-secrets: &no-sign-in-secrets
+  LDAP_BIND_CREDENTIALS: ""
+  OAUTH_CLIENT_SECRET: ""
+  STF_AUTH_MOCK_BASIC_AUTH_PASSWORD: ""
+  STF_AUTH_MOCK_ADMIN_BASIC_AUTH_PASSWORD: ""
+# the key of the session cookies and of the sign-in tokens: the units of the users (app, auth, api, websocket, the
+# storage) and stf token-add of stf-migrate
+x-no-session-secret: &no-session-secret
+  SECRET: ""
+# the token of the server units: the storage, the internal routes of stf-api, the keys of the nodes the triproxies read
+x-no-storage-token: &no-storage-token
+  STF_STORAGE_TOKEN: ""
+# the password of RethinkDB: the units with the database (not the storage, not the triproxies)
+x-no-database-password: &no-database-password
+  RETHINKDB_ENV_AUTHKEY: ""
+# the secret CURVE key of the server: the triproxies only (it would let a unit pose as them to the nodes)
+x-no-curve-server: &no-curve-server
+  STF_ZMQ_CURVE_SERVER_SECRET_KEY: ""
+# the CURVE key of the server units: the units with ZeroMQ (the public key of the server goes with it)
+x-no-curve-client: &no-curve-client
+  STF_ZMQ_CURVE_SECRET_KEY: ""
+  STF_ZMQ_CURVE_SERVER_PUBLIC_KEY: ""
+
+# the STF units: one image, the settings of variables.env, started after the database migration
+x-stf: &stf
+  image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+  env_file:
+    - variables.env
+  environment:
+    <<:
+      - *stf-environment
+      - *no-sign-in-secrets
+      - *no-session-secret
+      - *no-storage-token
+      - *no-database-password
+      - *no-curve-server
+      - *no-curve-client
+  depends_on:
+    stf-migrate:
+      condition: service_completed_successfully
+  logging: *logging
+  restart: always
+
+# the units with an HTTP port: it accepts connections (docker ps shows an unhealthy unit)
+x-http-healthcheck: &http-healthcheck
+  test: ["CMD", "node", "-e", "require('net').connect(3000, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+
+# the units without a port: healthy while they are connected (ESTABLISHED) to the ports of their arguments, their
+# ZeroMQ brokers and RethinkDB; ZeroMQ reconnects by itself, a unit without its connections is cut off from STF
+x-connections-script: &connections-script >-
+  const fs = require('fs'); const up = new Set();
+  for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) { try {
+  for (const l of fs.readFileSync(f, 'utf8').split('\n').slice(1)) {
+  const c = l.trim().split(/\s+/); if (c[3] === '01') up.add(parseInt(c[2].split(':').pop(), 16)); } } catch (e) {} }
+  process.exit(process.argv.slice(1).every((p) => up.has(Number(p))) ? 0 : 1)
+x-connections-healthcheck: &connections-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+
 services:
   stf-proxy:
     image: "nginx:${TAG_NGINX}"
     container_name: stf-proxy
     volumes:
-     - ./configuration/stf-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
-     - ./configuration/stf-proxy/ssl:/etc/nginx/ssl:ro
-     - ./configuration/stf-proxy/htpasswd:/etc/nginx/htpasswd:ro
-     - ./configuration/stf-proxy/grid:/usr/share/nginx/html/grid:ro
+      - ./configuration/stf-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./configuration/stf-proxy/ssl:/etc/nginx/ssl:ro
+      # the secret of the grid (README.md#access-to-the-grid), written by ./zebrunner.sh setup and start
+      - ./configuration/stf-proxy/grid-auth.conf:/etc/nginx/grid-auth.conf:ro
+      # the proxies in front of stf-proxy (README.md#a-proxy-in-front-of-stf-proxy), written by ./zebrunner.sh setup and start
+      - ./configuration/stf-proxy/trusted-proxies.conf:/etc/nginx/trusted-proxies.conf:ro
+      - ./configuration/stf-proxy/grid:/usr/share/nginx/html/grid:ro
+      # the locations of the MDM (README.md#mdm), written by ./zebrunner.sh with MDM_ENABLED=true
+      - ./configuration/stf-proxy/mdm:/etc/nginx/mdm:ro
+      # with ACME_ENABLED=true: nginx reads a new certificate of the service acme (README.md#acme)
+      - ./configuration/acme/ssl-reload.sh:/docker-entrypoint.d/90-ssl-reload.sh:ro
+    environment:
+      - ACME_ENABLED=${ACME_ENABLED:-false}
     ports:
-    - "${STF_PORT}:80"     # primary HTTP port
+      - "${STF_PORT}:80" # primary HTTP port
+      # the grid of the nodes, the grid of the join string of ./zebrunner.sh node-invite: the registration of Appium only;
+      # on AGENTS_ADDRESS, or with the tunnel of the nodes on the loopback address (NODES_ADDRESS), which exists at the
+      # boot already: the relay of wireguard listens on the WireGuard address of the server for it and gives the address
+      # of the node by the PROXY protocol (NODES_GRID_PORT 4447, the listener of stf-proxy that takes it)
+      - "${NODES_ADDRESS:-${AGENTS_ADDRESS}}:4446:${NODES_GRID_PORT:-4446}"
+    networks: [default, mdm]
     depends_on:
-      - stf-app
+      stf-app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/80"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *logging
+    restart: always
+  # the TCP relay of the remote debug of STF (adb connect) for the nodes in a private network: ./zebrunner.sh starts it
+  # with the profile adb-relay when ADB_RELAY of .env is true (README.md#remote-debug-through-the-adb-relay)
+  adb-relay:
+    image: "nginx:${TAG_NGINX}"
+    container_name: adb-relay
+    profiles: [adb-relay]
+    # it listens on the remote debug ports of the devices on every address of the server, connects to the nodes and
+    # reads the devices of the nodes from stf-proxy on the port of the host: the network of the host instead of published
+    # ports
+    network_mode: host
+    # nginx and the sync of the devices of STF
+    entrypoint: ["bash", "/opt/adb-relay/adb-relay.sh"]
+    environment:
+      - ADB_RELAY=${ADB_RELAY:-false}
+      - ADB_RELAY_PORTS=${ADB_RELAY_PORTS:-}
+      - ADB_RELAY_SYNC_SECONDS=${ADB_RELAY_SYNC_SECONDS:-300}
+      # the address of the client to the node in a PROXY protocol header (the allowlist of the remote debug of the node)
+      - ADB_RELAY_PROXY_PROTOCOL=${ADB_RELAY_PROXY_PROTOCOL:-true}
+      - STF_URL=${STF_URL}
+      - STF_PORT=${STF_PORT}
+      # the other ports of MCloud on the server, never relayed
+      - NODES_GRID_PORT=${NODES_GRID_PORT:-4446}
+      - MDM_MQTT_PORT=${MDM_MQTT_PORT:-31443}
+      - MDM_ADMIN_PORT=${MDM_ADMIN_PORT:-9101}
+      - NODES_WG_PORT=${NODES_WG_PORT:-51820}
+    volumes:
+      - ./configuration/adb-relay/nginx.conf:/etc/nginx/nginx.conf:ro
+      # adb-relay.sh, its awk programs and stf-token (STF_TOKEN of variables.env only, written by ./zebrunner.sh)
+      - ./configuration/adb-relay:/opt/adb-relay:ro
+    healthcheck:
+      # nginx writes its pid once it listens on every port of the ranges
+      test: ["CMD", "sh", "-c", "kill -0 $$(cat /run/nginx.pid)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *logging
+    restart: always
+  # the WireGuard tunnel of the nodes: ./zebrunner.sh starts it with the profile wireguard when NODES_WIREGUARD of .env
+  # is true (README.md#wireguard-tunnel-of-the-nodes)
+  wireguard:
+    image: "alpine:${TAG_ALPINE}"
+    container_name: wireguard
+    profiles: [wireguard]
+    # the interface mcloud is one of the server: its relay listens on its address for the ports of the nodes, stf-proxy,
+    # the grid and adb-relay reach the nodes through it
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    # the tools of the packages of alpine (apk checks their signatures), installed once per container; then the sync of
+    # the peers with the registry of STF and the relay of the ports of the nodes (the stream module of nginx)
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        command -v wg > /dev/null && command -v bash > /dev/null && test -f /usr/lib/nginx/modules/ngx_stream_module.so ||
+        apk add --no-cache --quiet bash curl iproute2 nginx nginx-mod-stream wireguard-tools-wg || exit 1;
+        exec bash /opt/wireguard/wireguard.sh
+    environment:
+      - NODES_WIREGUARD=${NODES_WIREGUARD:-false}
+      - NODES_WG_PORT=${NODES_WG_PORT:-51820}
+      - NODES_WG_NETWORK=${NODES_WG_NETWORK:-10.234.0.0/24}
+      - NODES_WG_SYNC_SECONDS=${NODES_WG_SYNC_SECONDS:-5}
+      - STF_URL=${STF_URL}
+      - STF_PORT=${STF_PORT}
+    volumes:
+      # wireguard.sh, network.sh, nodes.awk, private-key (NODES_WG_PRIVATE_KEY) and stf-token (STF_TOKEN) of
+      # variables.env only, written by ./zebrunner.sh
+      - ./configuration/wireguard:/opt/wireguard:ro
+    healthcheck:
+      # the address of the server is on the interface, it is up, and the relay listens there on the ports of the nodes
+      test: ["CMD", "bash", "/opt/wireguard/wireguard.sh", "healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging: *logging
+    restart: always
+  # the certificate of https from an ACME CA (Let's Encrypt by default): ./zebrunner.sh starts it with the profile acme
+  # when ACME_ENABLED of .env is true (README.md#acme)
+  acme:
+    image: "alpine:${TAG_ALPINE}"
+    container_name: acme
+    profiles: [acme]
+    # lego and openssl of the packages of alpine (apk checks their signatures), installed once per container; then the
+    # check of the certificate at the start and every ACME_CHECK_SECONDS
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        command -v lego > /dev/null && command -v openssl > /dev/null && command -v bash > /dev/null ||
+        apk add --no-cache --quiet bash lego openssl || exit 1;
+        exec bash /opt/acme/acme.sh
+    # the credentials of the DNS provider (e.g. AWS_ACCESS_KEY_ID of route53), the variables of lego: this service only
+    env_file:
+      - path: acme.env
+        required: false
+    environment:
+      - ACME_ENABLED=${ACME_ENABLED:-false}
+      - ACME_EMAIL=${ACME_EMAIL:-}
+      - ACME_DNS_PROVIDER=${ACME_DNS_PROVIDER:-}
+      - ACME_DOMAINS=${ACME_DOMAINS:-}
+      - ACME_SERVER=${ACME_SERVER:-}
+      - ACME_RENEW_DAYS=${ACME_RENEW_DAYS:-30}
+      - ACME_CHECK_SECONDS=${ACME_CHECK_SECONDS:-43200}
+      - ACME_RETRY_SECONDS=${ACME_RETRY_SECONDS:-3600}
+      - ACME_OPTIONS=${ACME_OPTIONS:-}
+      - STF_URL=${STF_URL}
+    volumes:
+      - ./configuration/acme:/opt/acme:ro
+      # the certificate of stf-proxy and mcloud-mdm-mqtt, the only folder it writes on the host
+      - ./configuration/stf-proxy/ssl:/ssl
+      # the account of lego with the CA
+      - "acme-data:/data"
+    healthcheck:
+      # the last check: the certificate is valid or a new one is installed; the first one may take minutes (DNS)
+      test: ["CMD", "grep", "-qx", "ok", "/run/acme-status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
+    logging: *logging
     restart: always
   mcloud-grid:
     image: "public.ecr.aws/zebrunner/mcloud-grid:${TAG_SELENIUM_HUB}"
     container_name: mcloud-grid
+    # STF_TOKEN, PLAYWRIGHT_ENABLED and GRID_AUTH_SECRET of variables.env only, written by ./zebrunner.sh setup and
+    # start: the grid gets none of the secrets of STF; optional, so stop and down of a deployment of an earlier MCloud
+    # work without it
     env_file:
-     - variables.env
+      - path: grid.env
+        required: false
     environment:
-     - STF_URL=http://stf-api:3000
-#     10 min session wait timeout as 20 min is configured on NGiNX
-     - GRID_NEW_SESSION_WAIT_TIMEOUT=600000
-     - CHECK_APPIUM_STATUS=true
-#     - JAVA_OPTS=-Dselenium.LOGGER.level=FINEST
-    ports:
-     - "4446:4444"
+      - STF_URL=http://stf-api:3000
+      # 10 min session wait timeout as 20 min is configured on NGiNX
+      - GRID_NEW_SESSION_WAIT_TIMEOUT=600000
+      - CHECK_APPIUM_STATUS=true
+      # the nodes of an earlier release and the plain registrations without the tunnel (deprecated): false refuses them
+      # (README.md#grid-of-the-nodes)
+      - NODE_LEGACY_REGISTRATION=${NODE_LEGACY_REGISTRATION:-true}
+      # the details of the grid in its JSON logs
+      # - MCLOUD_LOG_LEVEL=FINE
+    # not published: the users reach it through /mcloud of stf-proxy, the nodes register through its port 4446
+    # the healthcheck is the one of the image (/grid/api/health of the hub, it does not ask the nodes): unhealthy while the
+    # hub does not answer in time or a registration of a node hangs; docker does not restart it, ./zebrunner.sh doctor
+    # reports it
+    logging: *logging
     restart: always
   rethinkdb:
     image: "rethinkdb:${TAG_RETHINKDB}"
     container_name: rethinkdb
-    ports:
-     - "28015:28015"
     volumes:
-     - "stf-db-volume:/data"
-    command: rethinkdb --bind all --cache-size 8192 --no-update-check
+      - "stf-db-volume:/data"
+    command: rethinkdb --bind all --cache-size 8192 --no-update-check --no-http-admin
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/28015"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    logging: *logging
     restart: always
-  stf-app:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
-    container_name: stf-app
-    env_file:
-     - variables.env
-    command: stf app --port 3000 --auth-url ${STF_URL}/${AUTH_URL} --websocket-url ${STF_URL}/
-    depends_on:
-     - "rethinkdb"
-    restart: always
-  stf-auth:
-    image: public.ecr.aws/zebrunner/stf:${TAG_STF}
-    container_name: stf-auth
-    env_file:
-     - variables.env
-    # ${STF_URL}/stf/ with slash at the end produce invalid redirect! /stf/?jwt=e...
-    command: stf ${AUTH_SYSTEM} --port 3000 --app-url ${STF_URL}/stf
-    depends_on:
-     - "rethinkdb"
-    restart: always
+  # creates and updates the tables (e.g. the sessions of the sign-ins) before the other units start
   stf-migrate:
     image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
     container_name: stf-migrate
     env_file:
-     - variables.env
+      - variables.env
+    # the database; SECRET for stf token-add of ./zebrunner.sh start (an STF before the hashed access tokens signs them)
+    environment:
+      <<: [*stf-environment, *no-sign-in-secrets, *no-storage-token, *no-curve-server, *no-curve-client]
     command: stf migrate
     depends_on:
-     - "rethinkdb"
+      rethinkdb:
+        condition: service_healthy
+    logging: *logging
+  stf-app:
+    <<: *stf
+    container_name: stf-app
+    # the session cookies, the database
+    environment:
+      <<: [*stf-environment, *no-sign-in-secrets, *no-storage-token, *no-curve-server, *no-curve-client]
+    healthcheck: *http-healthcheck
+    command: stf app --port 3000 --auth-url ${STF_URL}/${AUTH_URL} --websocket-url ${STF_URL}/
+  stf-auth:
+    <<: *stf
+    container_name: stf-auth
+    # the sign-in: the secrets of the sign-ins of variables.env (LDAP, OAuth2, the mock sign-in), the session cookies, the
+    # database
+    environment:
+      <<: [*stf-environment, *no-storage-token, *no-curve-server, *no-curve-client]
+    healthcheck: *http-healthcheck
+    # ${STF_URL}/stf/ with slash at the end produce invalid redirect! /stf/?jwt=e...
+    command: stf ${AUTH_SYSTEM} --port 3000 --app-url ${STF_URL}/stf
   stf-processor001:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-processor001
-    env_file:
-     - variables.env
+    # ZeroMQ, the database
+    environment: &stf-zeromq-database
+      <<: [*stf-environment, *no-sign-in-secrets, *no-session-secret, *no-storage-token, *no-curve-server]
+    healthcheck:
+      <<: *connections-healthcheck
+      test: ["CMD", "node", "-e", *connections-script, "7160", "7260", "28015"]
     command: stf processor proc001 --connect-app-dealer tcp://stf-triproxy-app:7160 --connect-dev-dealer tcp://stf-triproxy-dev:7260
-    depends_on:
-     - "rethinkdb"
-    restart: always
   stf-reaper:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-reaper
-    env_file:
-     - variables.env
+    environment: *stf-zeromq-database
+    healthcheck:
+      <<: *connections-healthcheck
+      test: ["CMD", "node", "-e", *connections-script, "7150", "7270", "28015"]
     command: stf reaper reaper001 --connect-push tcp://stf-triproxy-dev:7270 --connect-sub tcp://stf-triproxy-app:7150 --heartbeat-timeout 30000
-    depends_on:
-     - "rethinkdb"
-    restart: always
   stf-storage-plugin-apk:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-storage-plugin-apk
-    env_file:
-     - variables.env
+    healthcheck: *http-healthcheck
     command: stf storage-plugin-apk --port 3000 --storage-url ${STF_URL}/
-    depends_on:
-     - "rethinkdb"
-    restart: always
   stf-storage-plugin-image:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-storage-plugin-image
-    env_file:
-     - variables.env
+    healthcheck: *http-healthcheck
     command: stf storage-plugin-image --port 3000 --storage-url ${STF_URL}/
-    depends_on:
-     - "rethinkdb"
-    restart: always
+  # SECRET and STF_STORAGE_TOKEN of variables.env protect the storage routes (the tokens of the nodes are checked with
+  # stf-api), no database
   stf-storage-temp:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-storage-temp
-    env_file:
-     - variables.env
+    environment:
+      <<: [*stf-environment, *no-sign-in-secrets, *no-database-password, *no-curve-server, *no-curve-client]
+    healthcheck: *http-healthcheck
     volumes:
-     - "stf-temp-volume:/data"
-    command: stf storage-temp --port 3000 --save-dir /data --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170
-    depends_on:
-     - "rethinkdb"
-    restart: always
+      - "stf-temp-volume:/data"
+    command: stf storage-temp --port 3000 --save-dir /data
+  # the CURVE servers: the secret key of the server, the key of the server units and STF_STORAGE_TOKEN to read the keys of
+  # the nodes from stf-api; no database
   stf-triproxy-app:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-triproxy-app
-    env_file:
-     - variables.env
+    environment: &stf-triproxy-environment
+      <<: [*stf-environment, *no-sign-in-secrets, *no-session-secret, *no-database-password]
+    healthcheck:
+      <<: *http-healthcheck
+      test: ["CMD", "node", "-e", "require('net').connect(7160, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+    # not published: the nodes connect to the PUB (7250) and the PULL (7270) of stf-triproxy-dev only, the dealers are for
+    # the server units (STF refuses the keys of the nodes on them)
     command: stf triproxy app001 --bind-pub "tcp://*:7150" --bind-dealer "tcp://*:7160" --bind-pull "tcp://*:7170"
-    ports:
-     - "7150:7150"
-     - "7160:7160"
-     - "7170:7170"
-    depends_on:
-     - "rethinkdb"
-    restart: always
   stf-triproxy-dev:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-triproxy-dev
-    env_file:
-     - variables.env
+    environment: *stf-triproxy-environment
+    healthcheck:
+      <<: *http-healthcheck
+      test: ["CMD", "node", "-e", "require('net').connect(7260, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
     command: stf triproxy dev001 --bind-pub "tcp://*:7250" --bind-dealer "tcp://*:7260" --bind-pull "tcp://*:7270"
+    # the ZeroMQ ports of the nodes, on AGENTS_ADDRESS (the host of the join string of ./zebrunner.sh node-invite) or,
+    # with the tunnel of the nodes, on the loopback address (NODES_ADDRESS) for the relay of wireguard on the WireGuard
+    # address of the server: the devices subscribe to the PUB and push to the PULL; the dealer is for the server units only
     ports:
-     - "7250:7250"
-     - "7260:7260"
-     - "7270:7270"
-    depends_on:
-     - "rethinkdb"
-    restart: always
+      - "${NODES_ADDRESS:-${AGENTS_ADDRESS}}:7250:7250"
+      - "${NODES_ADDRESS:-${AGENTS_ADDRESS}}:7270:7270"
   stf-websocket:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-websocket
-    env_file:
-     - variables.env
-    command: stf websocket --port 3000 --storage-url ${STF_URL}/ --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170
-    depends_on:
-     - "rethinkdb"
-    restart: always
+    # the session cookies, ZeroMQ, the database
+    environment:
+      <<: [*stf-environment, *no-sign-in-secrets, *no-storage-token, *no-curve-server]
+    healthcheck: *http-healthcheck
+    command: >-
+      stf websocket --port 3000 --storage-url ${STF_URL}/
+      --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170
   stf-api:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-api
+    # the session cookies, ZeroMQ, the database, STF_STORAGE_TOKEN of its internal routes
+    environment:
+      <<: [*stf-environment, *no-sign-in-secrets, *no-curve-server]
+    healthcheck: *http-healthcheck
+    # mcloud-mdm reads the devices of STF (MDM_STF_URL)
+    networks: [default, mdm]
+    # the --nodes-wg-* options of the WireGuard tunnel of the nodes (STF_API_NODES_WG_*), written by ./zebrunner.sh;
+    # empty without the tunnel: an STF without these options refuses them, even empty
     env_file:
-     - variables.env
-    command: stf api --port 3000 --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170 --connect-sub-dev tcp://stf-triproxy-dev:7250 --connect-push-dev tcp://stf-triproxy-dev:7270
-    depends_on:
-     - "rethinkdb"
-    restart: always
+      - variables.env
+      - path: configuration/wireguard/stf-api.env
+        required: false
+    # --nodes-connect-*: the ZeroMQ endpoints of the answer of the enrollment, the published ports of the triproxies at
+    # NODES_HOST (the host of the join string, the WireGuard address of the server with the tunnel); --nodes-stf-url is
+    # STF_URL of variables.env, the public URL
+    command: >-
+      stf api --port 3000
+      --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170
+      --connect-sub-dev tcp://stf-triproxy-dev:7250 --connect-push-dev tcp://stf-triproxy-dev:7270
+      --nodes-connect-sub tcp://${NODES_HOST}:7250 --nodes-connect-push tcp://${NODES_HOST}:7270
+      --nodes-connect-app-dealer tcp://${NODES_HOST}:7160 --nodes-connect-dev-dealer tcp://${NODES_HOST}:7260
   stf-api-groups-engine:
-    image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
+    <<: *stf
     container_name: stf-api-groups-engine
+    environment: *stf-zeromq-database
+    healthcheck:
+      <<: *connections-healthcheck
+      test: ["CMD", "node", "-e", *connections-script, "7150", "7170", "7250", "7270", "28015"]
+    command: >-
+      stf groups-engine
+      --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170
+      --connect-sub-dev tcp://stf-triproxy-dev:7250 --connect-push-dev tcp://stf-triproxy-dev:7270
+  # The MDM of the devices (README.md#mdm): ./zebrunner.sh starts the profile mdm when MDM_ENABLED of .env is true and
+  # STF_URL is https; the secrets come from mdm.env, stf-proxy publishes the paths of the devices and of the nodes
+  mcloud-mdm:
+    image: "public.ecr.aws/zebrunner/mcloud-mdm:${TAG_MDM}"
+    container_name: mcloud-mdm
+    profiles: [mdm]
     env_file:
-     - variables.env
-    command: stf groups-engine --connect-sub tcp://stf-triproxy-app:7150 --connect-push tcp://stf-triproxy-app:7170 --connect-sub-dev tcp://stf-triproxy-dev:7250 --connect-push-dev tcp://stf-triproxy-dev:7270
+      - path: configuration/mdm/env/mcloud-mdm.env
+        required: false
+    environment:
+      - MDM_PUBLIC_URL=${STF_URL}
+      - NANOHUB_URL=http://mcloud-mdm-nanohub:9004
+      - HMDM_URL=http://mcloud-mdm-hmdm:8080
+      - HMDM_MQTT_PORT=${MDM_MQTT_PORT:-31443}
+      # true: the MDM calls of a node act on its own devices only (X-MCloud-Node of stf-proxy, the node of STF)
+      - MDM_ENFORCE_NODE_BINDING=${MDM_ENFORCE_NODE_BINDING:-true}
+      # false: every Android agent has the secret of its device (MDM_ANDROID_DEVICE_KEY of mdm.env), the shared secret
+      # of Headwind MDM is refused
+      - MDM_ANDROID_SHARED_SECRET_ALLOWED=${MDM_ANDROID_SHARED_SECRET_ALLOWED:-false}
+      # false: the setup of an Android agent never puts its secret into a command line of the device (the staged form)
+      - MDM_ANDROID_LEGACY_SETUP=${MDM_ANDROID_LEGACY_SETUP:-false}
+      # the gateway of the agents is the device listener; their MQTT (mcloud-mdm-mqtt) the MQTT proxy, to the broker
+      # of Headwind MDM
+      - MDM_ANDROID_MQTT_LISTEN=:1883
+      - HMDM_MQTT_BROKER=mcloud-mdm-hmdm:31000
+    volumes:
+      - "mcloud-mdm-data:/data"
+      # the Android agent (configuration/mdm/android/mcloud-mdm-agent.apk), put there by the operator
+      - ./configuration/mdm/android:/android:ro
+    # the admin UI: this server only, an ssh tunnel (MDM_ADMIN_PUBLIC=true publishes it on /mcloud/mdm/ too)
+    ports:
+      - "127.0.0.1:${MDM_ADMIN_PORT:-9101}:8081"
+    networks: [mdm]
+    logging: *logging
+    restart: always
+  # the certificate of the SCEP CA of mcloud-mdm for NanoHUB, copied at every start into a volume of its own: NanoHUB
+  # (published) never gets the data volume of mcloud-mdm, with the key of the CA and the unlock tokens of the devices
+  mcloud-mdm-ca:
+    image: "nginx:${TAG_NGINX}"
+    container_name: mcloud-mdm-ca
+    profiles: [mdm]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - cp /mdm-data/scep/ca.pem /mdm-ca/ca.pem.new && chmod 644 /mdm-ca/ca.pem.new && mv -f /mdm-ca/ca.pem.new /mdm-ca/ca.pem
+    volumes:
+      - "mcloud-mdm-data:/mdm-data:ro"
+      - "mcloud-mdm-ca:/mdm-ca"
+    network_mode: none
     depends_on:
-     - "rethinkdb"
+      mcloud-mdm:
+        condition: service_healthy
+    logging: *logging
+    restart: "no"
+  # NanoHUB: the MDM server of iOS, its storage in MySQL; it trusts the SCEP CA of mcloud-mdm (its certificate only)
+  mcloud-mdm-nanohub:
+    image: "ghcr.io/micromdm/nanohub:${TAG_NANOHUB}"
+    container_name: mcloud-mdm-nanohub
+    profiles: [mdm]
+    env_file:
+      - path: configuration/mdm/env/mcloud-mdm-nanohub.env
+        required: false
+    environment:
+      - NANOHUB_CA=/mdm-ca/ca.pem
+      - NANOHUB_STORAGE=mysql
+    volumes:
+      - "mcloud-mdm-ca:/mdm-ca:ro"
+    # APNs: the internet of mdm
+    networks: [mdm, mdm-db]
+    depends_on:
+      mcloud-mdm-mysql:
+        condition: service_healthy
+      mcloud-mdm-ca:
+        condition: service_completed_successfully
+    logging: *logging
+    restart: always
+  mcloud-mdm-mysql:
+    image: "mysql:${TAG_MDM_MYSQL}"
+    container_name: mcloud-mdm-mysql
+    profiles: [mdm]
+    # the schema of NanoMDM has foreign keys to non-unique keys, refused by default since MySQL 8.4
+    command: ["--restrict-fk-on-non-standard-key=OFF"]
+    env_file:
+      - path: configuration/mdm/env/mcloud-mdm-mysql.env
+        required: false
+    environment:
+      - MYSQL_DATABASE=nanohub
+      - MYSQL_USER=nanohub
+      - MYSQL_RANDOM_ROOT_PASSWORD=yes
+    volumes:
+      - "mcloud-mdm-mysql:/var/lib/mysql"
+      # the schemas of NanoHUB, applied at the first start
+      - ./configuration/mdm/mysql:/docker-entrypoint-initdb.d:ro
+    networks: [mdm-db]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+    restart: always
+  # Headwind MDM: the server of the Android agents (amd64 only), plain http and MQTT inside: stf-proxy publishes its
+  # agent paths under /hmdm, mcloud-mdm-mqtt its MQTT over TLS
+  mcloud-mdm-hmdm:
+    image: "headwindmdm/hmdm:${TAG_HMDM}"
+    container_name: mcloud-mdm-hmdm
+    profiles: [mdm]
+    platform: linux/amd64
+    # base.url and secure.enrollment, then the entrypoint of the image
+    entrypoint: ["/bin/sh", "/hmdm-entrypoint.sh"]
+    env_file:
+      - path: configuration/mdm/env/mcloud-mdm-hmdm.env
+        required: false
+    environment:
+      - SQL_HOST=mcloud-mdm-postgres
+      - SQL_BASE=hmdm
+      - SQL_USER=hmdm
+      - PROTOCOL=http
+      - BASE_DOMAIN=mcloud-mdm-hmdm
+      - HMDM_PUBLIC_URL=${STF_URL}/hmdm
+      - ADMIN_EMAIL=admin@mcloud-mdm.local
+      - HMDM_VARIANT=os
+      # the entrypoint checks the downloads of the image (the web application, the APKs of CLIENT_VERSION) with their
+      # SHA-256 of configuration/mdm/hmdm.sha256: a new version needs its sums there
+      - HMDM_URL=https://h-mdm.com/files/hmdm-5.41.4-os.war
+      - CLIENT_VERSION=6.40
+    volumes:
+      - ./configuration/mdm/hmdm-entrypoint.sh:/hmdm-entrypoint.sh:ro
+      - ./configuration/mdm/hmdm.sha256:/hmdm.sha256:ro
+      - "mcloud-mdm-hmdm-work:/usr/local/tomcat/work"
+      - "mcloud-mdm-hmdm-config:/usr/local/tomcat/conf/Catalina/localhost"
+    # the web application of HMDM_URL: the internet of mdm
+    networks: [mdm, mdm-db]
+    depends_on:
+      mcloud-mdm-postgres:
+        condition: service_healthy
+    logging: *logging
+    restart: always
+  mcloud-mdm-postgres:
+    image: "postgres:${TAG_MDM_POSTGRES}"
+    container_name: mcloud-mdm-postgres
+    profiles: [mdm]
+    env_file:
+      - path: configuration/mdm/env/mcloud-mdm-postgres.env
+        required: false
+    environment:
+      - POSTGRES_USER=hmdm
+      - POSTGRES_DB=hmdm
+    volumes:
+      - "mcloud-mdm-postgres:/var/lib/postgresql/data"
+    networks: [mdm-db]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hmdm"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+    restart: always
+  # the password of the admin of Headwind MDM (HMDM_PASSWORD) and the public URLs of its files, at every start
+  mcloud-mdm-hmdm-init:
+    image: "postgres:${TAG_MDM_POSTGRES}"
+    container_name: mcloud-mdm-hmdm-init
+    profiles: [mdm]
+    entrypoint: ["/bin/sh", "/hmdm-init.sh"]
+    env_file:
+      - path: configuration/mdm/env/mcloud-mdm-hmdm-init.env
+        required: false
+    environment:
+      - PGHOST=mcloud-mdm-postgres
+      - PGUSER=hmdm
+      - PGDATABASE=hmdm
+      - HMDM_PUBLIC_URL=${STF_URL}/hmdm
+      # it waits for the web application: the init.sql of its first start would bring the reset of the password back
+      - HMDM_INTERNAL_URL=http://mcloud-mdm-hmdm:8080
+    volumes:
+      - ./configuration/mdm/hmdm-init.sh:/hmdm-init.sh:ro
+    networks: [mdm-db]
+    depends_on:
+      mcloud-mdm-postgres:
+        condition: service_healthy
+    logging: *logging
+    restart: "no"
+  # MQTT over TLS of the Android agents with the certificate of stf-proxy, from MDM_SITE_ADDRESSES only, to the MQTT
+  # proxy of mcloud-mdm
+  mcloud-mdm-mqtt:
+    image: "nginx:${TAG_NGINX}"
+    container_name: mcloud-mdm-mqtt
+    profiles: [mdm]
+    volumes:
+      - ./configuration/mdm/mqtt.conf:/etc/nginx/nginx.conf:ro
+      - ./configuration/stf-proxy/ssl:/etc/nginx/ssl:ro
+      # with ACME_ENABLED=true: nginx reads a new certificate of the service acme (README.md#acme)
+      - ./configuration/acme/ssl-reload.sh:/docker-entrypoint.d/90-ssl-reload.sh:ro
+    environment:
+      - ACME_ENABLED=${ACME_ENABLED:-false}
+    ports:
+      - "${MDM_MQTT_PORT:-31443}:31443"
+    networks: [mdm]
+    depends_on:
+      - mcloud-mdm
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 $$(cat /run/nginx.pid)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *logging
     restart: always
 volumes:
   stf-db-volume:
   stf-temp-volume:
+  mcloud-mdm-data:
+  # the certificate of the SCEP CA only (mcloud-mdm-ca)
+  mcloud-mdm-ca:
+  mcloud-mdm-mysql:
+  mcloud-mdm-postgres:
+  mcloud-mdm-hmdm-work:
+  mcloud-mdm-hmdm-config:
+  # the account of lego with the ACME CA (README.md#acme)
+  acme-data:
