@@ -46,7 +46,7 @@ This file is the same in all of them: a change of a convention is made in every 
 | `tests/<subject>_test.sh` | a test script; the docker ones are listed in `DOCKER_TESTS` of the `Makefile` |
 | `tests/requirements-lint.txt` | the pinned linters, installed into `.venv` by `make lint` |
 | `Makefile` | the entry point of all the checks: `make help` |
-| `VERSION` | the release in work of the image, see [Versions](#versions) |
+| `VERSION` | the release in work, see [Versions](#versions) |
 | `.github/workflows/ci.yml` | CI, runs the same checks as `make check` |
 | `.github/dependabot.yml` | weekly updates of the actions, the base image and the linters |
 | `.editorconfig` | the formatting of every file type, also the style of shfmt |
@@ -295,11 +295,12 @@ HEALTHCHECK --interval=20s --timeout=5s --start-period=120s --retries=3 \
 
 - Every YAML file starts with `---`, 2 spaces, lines up to 160 characters, booleans only `true` and `false`, strings in double quotes when they need quotes (yamllint `--strict` with `.yamllint`).
 - A comment is `#` and a space, at least one space after the content.
-- The workflow is `.github/workflows/ci.yml`: `push` and `pull_request` on `develop`, `main`, `master` and `workflow_dispatch`; `concurrency` cancels the outdated runs of a pull request; `permissions: contents: read`.
+- The workflow is `.github/workflows/ci.yml`: `push` and `pull_request` on `develop` and `main`, `push` of the tags of the releases (`tags: ["[0-9]*"]`) and `workflow_dispatch`; `concurrency` cancels the outdated runs of a pull request; `permissions: contents: read`.
 - The `lint` job is the reusable workflow of mcloud-conventions: `uses: zebrunner/mcloud-conventions/.github/workflows/lint.yml@v1` (`with: java-version` for the Maven checks).
 - The other jobs are `tests`, `docker` (those that apply, plus the project ones), each with `timeout-minutes` (10 unless the project needs more) and a JUnit report step `mikepenz/action-junit-report` with `annotate_only: true`, `detailed_summary: true`, `require_tests: true`.
 - The `tests` job runs the tests of `make test`; the JUnit report step is enough for it, an artifact only when the job has more to keep (e.g. the XML of every OS of a matrix, the coverage). The `docker` job uploads its JUnit XML as the artifact `junit-docker` (with its other reports when it has them), the `lint` job as `junit-lint`.
-- The repositories of an image have the `publish` job last: the reusable workflow `uses: zebrunner/mcloud-conventions/.github/workflows/docker-publish.yml@v1` with `needs` of all the other jobs, `if: github.event_name == 'push' && github.ref == 'refs/heads/develop'` and `permissions: contents: read, id-token: write`; it pushes the image of every merge into `develop` (see [Versions](#versions)) with the role `github-actions-ecr-push-<repository>`, which trusts only this workflow at `v1` on `develop` of the repository and pushes only its image: the job is not copied into the repository, a new image needs its role (README.md of mcloud-conventions).
+- The repositories of an image have the `publish` job after the checks: the reusable workflow `uses: zebrunner/mcloud-conventions/.github/workflows/docker-publish.yml@v1` with `needs` of all the other jobs, `if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/'))` and `permissions: contents: read, id-token: write`; it pushes the image of every merge into `develop` and of every release (see [Versions](#versions)) with the role `github-actions-ecr-push-<repository>`, which trusts only this workflow at `v1` on `develop` and on the tags of the repository and pushes only its image: the job is not copied into the repository, a new image needs its role (README.md of mcloud-conventions).
+- The `release` job is last: the reusable workflow `uses: zebrunner/mcloud-conventions/.github/workflows/release.yml@v1` with `needs` of all the other jobs, `if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')`, `permissions: contents: write` and `with: image: ${{ needs.publish.outputs.image }}` (none in a repository without an image); it creates the GitHub release of the tag.
 - A job that pulls from public.ecr.aws logs docker in first with `uses: zebrunner/mcloud-conventions/.github/actions/ecr-public-login@v1` and `permissions: contents: read, id-token: write` of the job: the anonymous pulls are limited to 1 per second per IP of the runners.
 - The `private-values` job is the reusable workflow of mcloud-conventions with the secret of the repository: `uses: zebrunner/mcloud-conventions/.github/workflows/private-values.yml@v1` and `secrets: patterns: ${{ secrets.MCLOUD_PRIVATE_PATTERNS }}` (see [Private values](#private-values)).
 - The `actions/*` are referenced by their major version tag, the other actions by the full commit SHA with the version in a comment: `uses: mikepenz/action-junit-report@<sha> # v6.6.0`.
@@ -337,9 +338,10 @@ HEALTHCHECK --interval=20s --timeout=5s --start-period=120s --retries=3 \
 
 ## Versions
 
-- The repositories of an image keep the release in work in the file `VERSION`: one line, the version only, e.g. `3.1`; it is changed by hand to the next version when the work on it starts (after a release).
+- Every repository keeps the release in work in the file `VERSION`: one line, the version only, e.g. `3.1` (`make lint` checks it); it is changed to the next version in `develop` when the work on it starts (after a release).
 - The `publish` job of CI pushes the image of every merge into `develop` after all the checks passed, with `make push`: `public.ecr.aws/zebrunner/<image>:<version>-develop-<sha>` (the first 7 characters of the commit) and `<version>-develop-latest`, moved to the newest commit of `develop`.
-- The releases are tagged `<version>` by hand: `make push VERSION=<version>`.
+- A release: a pull request merges `develop` into `main`, then a maintainer tags the merge commit with the version of `VERSION` (`git tag 3.1 origin/main && git push origin 3.1`; only the maintainers create, move and delete the tags). CI of the tag runs all the checks, the `publish` job pushes `public.ecr.aws/zebrunner/<image>:<version>` and the `release` job creates the GitHub release with the image and the notes of the merged pull requests. A tag that is not `VERSION` or not on `main` fails both jobs; the image and the release of a version are never overwritten, a fix is a new version (`3.1.1`). Then `VERSION` of `develop` gets the next version.
+- mcloud and mcloud-agent are released after the images of the release: a pull request into `develop` sets their tags of the images (`.env.original`, `versions.yml`) to the released versions before the merge into `main`, the next one takes `<version>-develop-latest` again with the next `VERSION`.
 
 ## License
 
@@ -407,7 +409,7 @@ The rules above are the same for every repository; these ones come from the kind
 
 1. Create `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt`, `Makefile` and `AGENTS.md` with the markers of the shared block and the project part.
 2. Add the repository to `sync/targets.yml` of mcloud-conventions: its sync brings the [shared files](#shared-files) and `.mcloud-conventions`.
-3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` and `private-values` jobs of the reusable workflows (with the secret `MCLOUD_PRIVATE_PATTERNS`) and the other jobs; for an image `VERSION` and the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions).
+3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` and `private-values` jobs of the reusable workflows (with the secret `MCLOUD_PRIVATE_PATTERNS`) and the other jobs, `VERSION` and the `release` job; for an image the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions).
 4. Write `tests/<subject>_test.sh` for the scripts of the image and `tests/image_test.sh` for the image.
 5. Write the README with the sections above.
 6. `make check`.
