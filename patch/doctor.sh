@@ -534,9 +534,10 @@ doctor_services() {
     running:unhealthy)
       problems=$((problems + 1))
       if [[ "$service" == "mcloud-grid" ]]; then
-        # the healthcheck of the grid: the hub answers in time and registers the nodes; docker does not restart it
+        # the healthcheck of the grid: the hub answers in time and registers the nodes; docker does not restart an unhealthy
+        # service, the image of the grid stops a hub unhealthy for 5 minutes and docker starts it again
         doctor_fail "mcloud-grid is unhealthy: the hub does not answer in time or does not register the nodes." \
-          "docker logs ${name} (HEALTH, NODE REGISTRATION), then docker restart ${name}: docker does not restart an unhealthy service"
+          "docker logs ${name} (HEALTH, NODE REGISTRATION); it restarts itself after 5 minutes of it, or docker restart ${name} at once"
       elif [[ "$service" == "acme" ]]; then
         # the last check of acme failed: the current certificate stays until it expires
         doctor_fail "acme got no new certificate at its last check, it tries again every hour: the current one stays until it expires." \
