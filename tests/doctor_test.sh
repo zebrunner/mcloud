@@ -421,7 +421,7 @@ zbr doctor
 check "an unhealthy grid fails" "1" "$STATUS"
 check_contains "an unhealthy grid tells why and how to restart it" \
   "mcloud-grid is unhealthy: the hub does not answer in time or does not register the nodes." "$OUT"
-check_contains "docker does not restart the unhealthy grid" "then docker restart mcloud-grid" "$OUT"
+check_contains "the unhealthy grid restarts itself or is restarted" "it restarts itself after 5 minutes of it, or docker restart mcloud-grid at once" "$OUT"
 healthy
 echo "mcloud-mdm-hmdm-init" >> "${WORK}/services"
 echo "mcloud-mdm-hmdm-init|exited||0|mcloud-mdm-hmdm-init" >> "${WORK}/ps"
