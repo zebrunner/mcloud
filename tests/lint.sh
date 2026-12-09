@@ -107,6 +107,22 @@ check_contains "README links LICENSE" "[Apache License 2.0](LICENSE)" "$(cat REA
 check "the last section of README is License" "## License" \
   "$(awk '/^(```|~~~)/ { code = !code } !code && /^## / { last = $0 } END { print last }' README.md 2> /dev/null)"
 
+# the page of the image in the ECR Public Gallery, set by the publish job (README.md#the-gallery of mcloud-conventions)
+if [[ -d .github/gallery ]]; then
+  section "gallery"
+  check "the files of .github/gallery are description.txt, about.md and usage.md" "" \
+    "$(find .github/gallery -mindepth 1 ! -name description.txt ! -name about.md ! -name usage.md | sort)"
+  check "the short description of the gallery is set" "" \
+    "$(grep -q '[^[:space:]]' .github/gallery/description.txt 2> /dev/null || echo ".github/gallery/description.txt is empty")"
+  check "the texts of the gallery fit the limits of ECR Public" "" \
+    "$(for limit in description.txt:1024 about.md:25600 usage.md:25600; do
+      file=".github/gallery/${limit%%:*}"
+      [[ -f "$file" ]] || continue
+      text="$(cat "$file")"
+      ((${#text} <= ${limit#*:})) || echo "${file}: ${#text} characters, ECR Public takes ${limit#*:}"
+    done)"
+fi
+
 section "version"
 if [[ -n "$version_file" ]]; then
   # one line, the version only: the tag of the next release (CONVENTIONS.md#versions)
