@@ -1,7 +1,7 @@
 # The shared files of zebrunner/mcloud-conventions and their checksums, written by its sync
 # and checked by `make lint`: change the shared files in mcloud-conventions, not here.
-# synced from zebrunner/mcloud-conventions@cee3115ffdb0fe0b7a2cfae64c222e748bf73db3
-39ad7f67074b7bb45b187e8e0da0e2100c2da32c0d391ed9577d8279ed46e715  CONVENTIONS.md
+# synced from zebrunner/mcloud-conventions@8c5674dc9cbce25d209086b990364101eb9dec49
+e613d39141e1c167db6b5beed6fc2d0df85e65bceb2c3222d24bebcd43418f27  CONVENTIONS.md
 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE
 4f8c453ec14975ba97959c7cf9f0250f2d6c92134e69e8dd6dc5a2d9eacca84a  .shellcheckrc
 254f78623164a54f3b43058cad1fc7c9ec75406d389ba424a26fccac0048cb7b  .pymarkdown
