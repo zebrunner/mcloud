@@ -182,6 +182,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `BACKUP_AGE_RECIPIENTS` | | the public keys of age `backup` also encrypts the backup for, separated by commas only, all post-quantum (`age1pq1...`) or all classic (`age1...`, ssh); empty: no encrypted archive, see [Encrypted backup](#encrypted-backup); the value of the previous setup is kept |
 | `BACKUP_KEEP` | `7` | the newest encrypted archives kept in `backup/encrypted`, see [Encrypted backup](#encrypted-backup); the value of the previous setup is kept |
 | `LOG_MAX_SIZE`, `LOG_MAX_FILE` | `50m`, `5` | the rotation of the logs of every service (the json-file driver of docker): the size of a file and the number of the files; the values of the previous setup are kept |
+| `MEM_LIMIT_*`, `RETHINKDB_CACHE_SIZE`, `HMDM_JAVA_OPTS` | see [Memory limits](#memory-limits) | the memory limits of the services, the cache of RethinkDB and the heap of Headwind MDM; the values of the previous setup are kept |
 | `TAG_NGINX` | `1.31.10` | the tag of `nginx` |
 | `TAG_ALPINE` | `3.24.4` | the tag of `alpine` (the services `wireguard` and `acme`, the archives of the volumes of the MDM, age of the [encrypted backup](#encrypted-backup) on a server without it) |
 | `TAG_SELENIUM_HUB` | `3.2-develop-latest` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
@@ -650,6 +651,22 @@ The storage plugins (`stf-storage-plugin-apk`, `stf-storage-plugin-image`, which
 | `adb-relay` | `nginx` | optional, with `ADB_RELAY=true` only: the TCP relay of the remote debug ports of the devices of the nodes in a private network, in the network of the host, see [Remote debug through the adb relay](#remote-debug-through-the-adb-relay) |
 
 Every service has a healthcheck (`docker ps` shows `unhealthy` for one that stopped answering): the STF units with an HTTP port and the triproxies (a TCP connection), `stf-proxy`, `rethinkdb`, `adb-relay` (nginx listens on its ports), `wireguard` (the interface is up with the address of the server and the relay listens there on the ports of the nodes), `acme` (its last check of the certificate passed), `mcloud-grid` (the one of its image: `/grid/api/health` of the hub, `unhealthy` while the hub does not answer in time or a registration of a node hangs; the image stops a hub that stays `unhealthy` for 5 minutes and the container exits, so docker starts it again, see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#exit-codes-and-health)), and the units without a port, `stf-processor001`, `stf-reaper` and `stf-api-groups-engine`: they are healthy while they are connected to their ZeroMQ brokers and to RethinkDB (`stf-migrate` runs once); `stf-proxy` starts once `stf-app` is healthy. Docker restarts a service when it exits, not when it is unhealthy (`mcloud-grid` exits itself, see above). The checks run every 2 s while a service starts (the `start_interval` of its start period: `depends_on` starts the next services at once) and every 30 s once it is healthy, so a service that stopped answering is `unhealthy` within ~1.5 minutes: every check is a `docker exec` of ~60 ms of CPU, and the earlier intervals of 2-10 s were the largest CPU consumer of an idle server. The logs of every service are rotated (`LOG_MAX_SIZE`, `LOG_MAX_FILE`).
+
+### Memory limits
+
+Every service has a memory limit (`mem_limit`): a service that grows over it (a leak, a burst of load) is killed by the kernel and started again by docker (`restart: always`), alone. Without the limits the services, the databases and the JVMs, and the containers of the devices of a node on the same server share its memory with no bounds, and the OOM killer of the host picks any of them. The limits leave room above the use of a test farm (the peaks of a day: an STF unit up to ~150 MB, `mcloud-grid` ~1 GB, `mcloud-mdm-hmdm` ~1.3 GB before its heap was bounded, MySQL ~0.5 GB).
+
+| Variable of `.env` | Default | Services |
+| --- | --- | --- |
+| `MEM_LIMIT_STF` | `1g` | every STF unit and `stf-migrate` |
+| `MEM_LIMIT_RETHINKDB`, `RETHINKDB_CACHE_SIZE` | `2g`, `1024` | `rethinkdb` and its cache in MB (`--cache-size`, in the limit: keep it about half of the limit; the earlier `8192` needs a bigger limit) |
+| `MEM_LIMIT_GRID` | `5g` | `mcloud-grid`: its image runs the hub with a heap up to 4 GB (`-Xmx4G`) |
+| `MEM_LIMIT_HMDM`, `HMDM_JAVA_OPTS` | `2g`, `-Xmx1g` | `mcloud-mdm-hmdm` and the options of its JVM (`CATALINA_OPTS` of Tomcat): without `-Xmx` the JVM takes up to a quarter of the memory of the host |
+| `MEM_LIMIT_MDM_DB` | `1g` | `mcloud-mdm-mysql`, `mcloud-mdm-postgres` |
+| `MEM_LIMIT_NGINX` | `512m` | `stf-proxy`, `adb-relay`, `mcloud-mdm-mqtt` |
+| `MEM_LIMIT_TOOLS` | `512m` | `wireguard`, `acme`, `mcloud-mdm`, `mcloud-mdm-ca`, `mcloud-mdm-nanohub`, `mcloud-mdm-hmdm-init` |
+
+The values are the ones of docker (`768m`, `2g`); a change of `.env` needs `./zebrunner.sh restart`. `docker stats` shows the use and the limit of every service; a service that was killed for its limit has `OOMKilled` true (`docker inspect`) and is restarted: raise its limit.
 
 ## Endpoints
 

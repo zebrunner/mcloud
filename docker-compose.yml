@@ -73,6 +73,8 @@ x-stf: &stf
   depends_on:
     stf-migrate:
       condition: service_completed_successfully
+  # the memory limit of every STF unit (README.md#memory-limits)
+  mem_limit: "${MEM_LIMIT_STF:-1g}"
   logging: *logging
   restart: always
 
@@ -136,6 +138,7 @@ services:
       test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/80"]
       <<: *healthcheck-timing
       start_period: 30s
+    mem_limit: "${MEM_LIMIT_NGINX:-512m}"
     logging: *logging
     restart: always
   # the TCP relay of the remote debug of STF (adb connect) for the nodes in a private network: ./zebrunner.sh starts it
@@ -172,6 +175,7 @@ services:
       test: ["CMD", "sh", "-c", "kill -0 $$(cat /run/nginx.pid)"]
       <<: *healthcheck-timing
       start_period: 30s
+    mem_limit: "${MEM_LIMIT_NGINX:-512m}"
     logging: *logging
     restart: always
   # the WireGuard tunnel of the nodes: ./zebrunner.sh starts it with the profile wireguard when NODES_WIREGUARD of .env
@@ -208,6 +212,7 @@ services:
       # the address of the server is on the interface, it is up, and the relay listens there on the ports of the nodes
       test: ["CMD", "bash", "/opt/wireguard/wireguard.sh", "healthy"]
       <<: *healthcheck-timing
+    mem_limit: "${MEM_LIMIT_TOOLS:-512m}"
     logging: *logging
     restart: always
   # the certificate of https from an ACME CA (Let's Encrypt by default): ./zebrunner.sh starts it with the profile acme
@@ -252,6 +257,7 @@ services:
       <<: *healthcheck-timing
       start_period: 600s
       start_interval: 10s
+    mem_limit: "${MEM_LIMIT_TOOLS:-512m}"
     logging: *logging
     restart: always
   mcloud-grid:
@@ -277,6 +283,8 @@ services:
     # the healthcheck is the one of the image (/grid/api/health of the hub, it does not ask the nodes): unhealthy while the
     # hub does not answer in time or a registration of a node hangs; docker does not restart an unhealthy service, so the
     # image stops a hub unhealthy for UNHEALTHY_HUB_TIMEOUT (300 s) and exits with 2: restart: always starts it again
+    # the heap of the hub is up to 4 GB (-Xmx4G of the image)
+    mem_limit: "${MEM_LIMIT_GRID:-5g}"
     logging: *logging
     restart: always
   rethinkdb:
@@ -284,12 +292,14 @@ services:
     container_name: rethinkdb
     volumes:
       - "stf-db-volume:/data"
-    command: rethinkdb --bind all --cache-size 8192 --no-update-check --no-http-admin
+    # the cache (MB) is a part of the memory limit of the service (README.md#memory-limits)
+    command: rethinkdb --bind all --cache-size ${RETHINKDB_CACHE_SIZE:-1024} --no-update-check --no-http-admin
     # stf-migrate starts once it is healthy: 2 s after the port of the database opens
     healthcheck:
       test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/28015"]
       <<: *healthcheck-timing
       start_period: 120s
+    mem_limit: "${MEM_LIMIT_RETHINKDB:-2g}"
     logging: *logging
     restart: always
   # creates and updates the tables (e.g. the sessions of the sign-ins) before the other units start
@@ -305,6 +315,7 @@ services:
     depends_on:
       rethinkdb:
         condition: service_healthy
+    mem_limit: "${MEM_LIMIT_STF:-1g}"
     logging: *logging
   stf-app:
     <<: *stf
@@ -468,6 +479,7 @@ services:
     ports:
       - "127.0.0.1:${MDM_ADMIN_PORT:-9101}:8081"
     networks: [mdm]
+    mem_limit: "${MEM_LIMIT_TOOLS:-512m}"
     logging: *logging
     restart: always
   # the certificate of the SCEP CA of mcloud-mdm for NanoHUB, copied at every start into a volume of its own: NanoHUB
@@ -487,6 +499,7 @@ services:
     depends_on:
       mcloud-mdm:
         condition: service_healthy
+    mem_limit: "${MEM_LIMIT_TOOLS:-512m}"
     logging: *logging
     restart: "no"
   # NanoHUB: the MDM server of iOS, its storage in MySQL; it trusts the SCEP CA of mcloud-mdm (its certificate only)
@@ -509,6 +522,7 @@ services:
         condition: service_healthy
       mcloud-mdm-ca:
         condition: service_completed_successfully
+    mem_limit: "${MEM_LIMIT_TOOLS:-512m}"
     logging: *logging
     restart: always
   mcloud-mdm-mysql:
@@ -534,6 +548,7 @@ services:
       <<: *healthcheck-timing
       # the first start initializes the database
       start_period: 180s
+    mem_limit: "${MEM_LIMIT_MDM_DB:-1g}"
     logging: *logging
     restart: always
   # Headwind MDM: the server of the Android agents (amd64 only), plain http and MQTT inside: stf-proxy publishes its
@@ -561,6 +576,9 @@ services:
       # SHA-256 of configuration/mdm/hmdm.sha256: a new version needs its sums there
       - HMDM_URL=https://h-mdm.com/files/hmdm-5.41.4-os.war
       - CLIENT_VERSION=6.40
+      # the heap of Tomcat in the memory limit of the service (README.md#memory-limits): without -Xmx the JVM takes up
+      # to a quarter of the memory of the host
+      - CATALINA_OPTS=${HMDM_JAVA_OPTS:--Xmx1g}
     volumes:
       - ./configuration/mdm/hmdm-entrypoint.sh:/hmdm-entrypoint.sh:ro
       - ./configuration/mdm/hmdm.sha256:/hmdm.sha256:ro
@@ -571,6 +589,7 @@ services:
     depends_on:
       mcloud-mdm-postgres:
         condition: service_healthy
+    mem_limit: "${MEM_LIMIT_HMDM:-2g}"
     logging: *logging
     restart: always
   mcloud-mdm-postgres:
@@ -591,6 +610,7 @@ services:
       <<: *healthcheck-timing
       # the first start initializes the database
       start_period: 180s
+    mem_limit: "${MEM_LIMIT_MDM_DB:-1g}"
     logging: *logging
     restart: always
   # the password of the admin of Headwind MDM (HMDM_PASSWORD) and the public URLs of its files, at every start
@@ -615,6 +635,7 @@ services:
     depends_on:
       mcloud-mdm-postgres:
         condition: service_healthy
+    mem_limit: "${MEM_LIMIT_TOOLS:-512m}"
     logging: *logging
     restart: "no"
   # MQTT over TLS of the Android agents with the certificate of stf-proxy, from MDM_SITE_ADDRESSES only, to the MQTT
@@ -639,6 +660,7 @@ services:
       test: ["CMD", "sh", "-c", "kill -0 $$(cat /run/nginx.pid)"]
       <<: *healthcheck-timing
       start_period: 30s
+    mem_limit: "${MEM_LIMIT_NGINX:-512m}"
     logging: *logging
     restart: always
 volumes:
