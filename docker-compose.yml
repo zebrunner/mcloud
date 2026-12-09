@@ -76,13 +76,21 @@ x-stf: &stf
   logging: *logging
   restart: always
 
-# the units with an HTTP port: it accepts connections (docker ps shows an unhealthy unit)
-x-http-healthcheck: &http-healthcheck
-  test: ["CMD", "node", "-e", "require('net').connect(3000, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
-  interval: 10s
+# the timing of the healthchecks: every start_interval while a service starts (the start order of depends_on
+# service_healthy stays fast), every interval once it is healthy. docker does not act on unhealthy (docker ps and
+# ./zebrunner.sh doctor show it), and every check is a docker exec of ~60 ms of CPU: a short interval was the largest
+# CPU consumer of an idle server
+x-healthcheck-timing: &healthcheck-timing
+  interval: 30s
   timeout: 5s
   retries: 3
   start_period: 60s
+  start_interval: 2s
+
+# the units with an HTTP port: it accepts connections (docker ps shows an unhealthy unit)
+x-http-healthcheck: &http-healthcheck
+  <<: *healthcheck-timing
+  test: ["CMD", "node", "-e", "require('net').connect(3000, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
 
 # the units without a port: healthy while they are connected (ESTABLISHED) to the ports of their arguments, their
 # ZeroMQ brokers and RethinkDB; ZeroMQ reconnects by itself, a unit without its connections is cut off from STF
@@ -93,10 +101,7 @@ x-connections-script: &connections-script >-
   const c = l.trim().split(/\s+/); if (c[3] === '01') up.add(parseInt(c[2].split(':').pop(), 16)); } } catch (e) {} }
   process.exit(process.argv.slice(1).every((p) => up.has(Number(p))) ? 0 : 1)
 x-connections-healthcheck: &connections-healthcheck
-  interval: 10s
-  timeout: 5s
-  retries: 3
-  start_period: 60s
+  <<: *healthcheck-timing
 
 services:
   stf-proxy:
@@ -129,9 +134,7 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/80"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
+      <<: *healthcheck-timing
       start_period: 30s
     logging: *logging
     restart: always
@@ -167,9 +170,7 @@ services:
     healthcheck:
       # nginx writes its pid once it listens on every port of the ranges
       test: ["CMD", "sh", "-c", "kill -0 $$(cat /run/nginx.pid)"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
+      <<: *healthcheck-timing
       start_period: 30s
     logging: *logging
     restart: always
@@ -206,10 +207,7 @@ services:
     healthcheck:
       # the address of the server is on the interface, it is up, and the relay listens there on the ports of the nodes
       test: ["CMD", "bash", "/opt/wireguard/wireguard.sh", "healthy"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
+      <<: *healthcheck-timing
     logging: *logging
     restart: always
   # the certificate of https from an ACME CA (Let's Encrypt by default): ./zebrunner.sh starts it with the profile acme
@@ -251,10 +249,9 @@ services:
     healthcheck:
       # the last check: the certificate is valid or a new one is installed; the first one may take minutes (DNS)
       test: ["CMD", "grep", "-qx", "ok", "/run/acme-status"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
+      <<: *healthcheck-timing
       start_period: 600s
+      start_interval: 10s
     logging: *logging
     restart: always
   mcloud-grid:
@@ -288,11 +285,11 @@ services:
     volumes:
       - "stf-db-volume:/data"
     command: rethinkdb --bind all --cache-size 8192 --no-update-check --no-http-admin
+    # stf-migrate starts once it is healthy: 2 s after the port of the database opens
     healthcheck:
       test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/28015"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      <<: *healthcheck-timing
+      start_period: 120s
     logging: *logging
     restart: always
   # creates and updates the tables (e.g. the sessions of the sign-ins) before the other units start
@@ -534,9 +531,9 @@ services:
     networks: [mdm-db]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
+      <<: *healthcheck-timing
+      # the first start initializes the database
+      start_period: 180s
     logging: *logging
     restart: always
   # Headwind MDM: the server of the Android agents (amd64 only), plain http and MQTT inside: stf-proxy publishes its
@@ -591,9 +588,9 @@ services:
     networks: [mdm-db]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "hmdm"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
+      <<: *healthcheck-timing
+      # the first start initializes the database
+      start_period: 180s
     logging: *logging
     restart: always
   # the password of the admin of Headwind MDM (HMDM_PASSWORD) and the public URLs of its files, at every start
@@ -640,9 +637,7 @@ services:
       - mcloud-mdm
     healthcheck:
       test: ["CMD", "sh", "-c", "kill -0 $$(cat /run/nginx.pid)"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
+      <<: *healthcheck-timing
       start_period: 30s
     logging: *logging
     restart: always
