@@ -189,9 +189,9 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `TAG_STF` | `3.2-develop-latest` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release has its version |
 | `TAG_MDM` | `1.1-develop-latest` | the tag of `public.ecr.aws/zebrunner/mcloud-mdm` (the MDM) |
 | `TAG_NANOHUB` | `0.2.0` | the tag of `ghcr.io/micromdm/nanohub` (the MDM of iOS) |
-| `TAG_MDM_MYSQL` | `8.4` | the tag of `mysql` (the storage of NanoHUB) |
+| `TAG_MDM_MYSQL` | `8.4.13` | the tag of `mysql` (the storage of NanoHUB): a patch version, so two setups of a commit run the same MySQL; a newer one of 8.4 is a change of this tag |
 | `TAG_HMDM` | `0.1.9` | the tag of `headwindmdm/hmdm` (the MDM of Android, amd64 only) |
-| `TAG_MDM_POSTGRES` | `16-alpine` | the tag of `postgres` (the storage of Headwind MDM) |
+| `TAG_MDM_POSTGRES` | `16.16-alpine` | the tag of `postgres` (the storage of Headwind MDM): a patch version, as `TAG_MDM_MYSQL`; a newer one of 16 is a change of this tag |
 | `AUTH_SYSTEM` | `auth-mock` | the sign-in unit of STF: `auth-mock`, `auth-oauth2` or `auth-ldap` of the [setup](#sign-in), `auth-zebrunner` in [Zebrunner CE](#zebrunner-ce) by default |
 | `AUTH_URL` | `auth/mock/` | the path of the sign-in: `auth/mock/`, `auth/oauth/`, `auth/ldap/`, `auth/zebrunner/` |
 
