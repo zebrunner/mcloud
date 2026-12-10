@@ -182,16 +182,17 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `BACKUP_AGE_RECIPIENTS` | | the public keys of age `backup` also encrypts the backup for, separated by commas only, all post-quantum (`age1pq1...`) or all classic (`age1...`, ssh); empty: no encrypted archive, see [Encrypted backup](#encrypted-backup); the value of the previous setup is kept |
 | `BACKUP_KEEP` | `7` | the newest encrypted archives kept in `backup/encrypted`, see [Encrypted backup](#encrypted-backup); the value of the previous setup is kept |
 | `LOG_MAX_SIZE`, `LOG_MAX_FILE` | `50m`, `5` | the rotation of the logs of every service (the json-file driver of docker): the size of a file and the number of the files; the values of the previous setup are kept |
+| `MEM_LIMIT_*`, `RETHINKDB_CACHE_SIZE`, `HMDM_JAVA_OPTS` | see [Memory limits](#memory-limits) | the memory limits of the services, the cache of RethinkDB and the heap of Headwind MDM; the values of the previous setup are kept |
 | `TAG_NGINX` | `1.31.10` | the tag of `nginx` |
 | `TAG_ALPINE` | `3.24.4` | the tag of `alpine` (the services `wireguard` and `acme`, the archives of the volumes of the MDM, age of the [encrypted backup](#encrypted-backup) on a server without it) |
 | `TAG_SELENIUM_HUB` | `3.1.1` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
 | `TAG_RETHINKDB` | `2.4.4-bookworm-slim` | the tag of `rethinkdb` |
-| `TAG_STF` | `3.1` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release has its version |
+| `TAG_STF` | `3.1.1` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release has its version |
 | `TAG_MDM` | `1.0` | the tag of `public.ecr.aws/zebrunner/mcloud-mdm` (the MDM) |
 | `TAG_NANOHUB` | `0.2.0` | the tag of `ghcr.io/micromdm/nanohub` (the MDM of iOS) |
-| `TAG_MDM_MYSQL` | `8.4` | the tag of `mysql` (the storage of NanoHUB) |
+| `TAG_MDM_MYSQL` | `8.4.13` | the tag of `mysql` (the storage of NanoHUB): a patch version, so two setups of a commit run the same MySQL; a newer one of 8.4 is a change of this tag |
 | `TAG_HMDM` | `0.1.9` | the tag of `headwindmdm/hmdm` (the MDM of Android, amd64 only) |
-| `TAG_MDM_POSTGRES` | `16-alpine` | the tag of `postgres` (the storage of Headwind MDM) |
+| `TAG_MDM_POSTGRES` | `16.16-alpine` | the tag of `postgres` (the storage of Headwind MDM): a patch version, as `TAG_MDM_MYSQL`; a newer one of 16 is a change of this tag |
 | `AUTH_SYSTEM` | `auth-mock` | the sign-in unit of STF: `auth-mock`, `auth-oauth2` or `auth-ldap` of the [setup](#sign-in), `auth-zebrunner` in [Zebrunner CE](#zebrunner-ce) by default |
 | `AUTH_URL` | `auth/mock/` | the path of the sign-in: `auth/mock/`, `auth/oauth/`, `auth/ldap/`, `auth/zebrunner/` |
 
@@ -649,7 +650,23 @@ The storage plugins (`stf-storage-plugin-apk`, `stf-storage-plugin-image`, which
 | `acme` | `alpine` | optional, with `ACME_ENABLED=true` only: gets and renews the certificate of https from an ACME CA into `configuration/stf-proxy/ssl`, see [ACME](#acme) |
 | `adb-relay` | `nginx` | optional, with `ADB_RELAY=true` only: the TCP relay of the remote debug ports of the devices of the nodes in a private network, in the network of the host, see [Remote debug through the adb relay](#remote-debug-through-the-adb-relay) |
 
-Every service has a healthcheck (`docker ps` shows `unhealthy` for one that stopped answering): the STF units with an HTTP port and the triproxies (a TCP connection), `stf-proxy`, `rethinkdb`, `adb-relay` (nginx listens on its ports), `wireguard` (the interface is up with the address of the server and the relay listens there on the ports of the nodes), `acme` (its last check of the certificate passed), `mcloud-grid` (the one of its image: `/grid/api/health` of the hub, `unhealthy` while the hub does not answer in time or a registration of a node hangs; the image stops a hub that stays `unhealthy` for 5 minutes and the container exits, so docker starts it again, see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#exit-codes-and-health)), and the units without a port, `stf-processor001`, `stf-reaper` and `stf-api-groups-engine`: they are healthy while they are connected to their ZeroMQ brokers and to RethinkDB (`stf-migrate` runs once); `stf-proxy` starts once `stf-app` is healthy. Docker restarts a service when it exits, not when it is unhealthy (`mcloud-grid` exits itself, see above). The logs of every service are rotated (`LOG_MAX_SIZE`, `LOG_MAX_FILE`).
+Every service has a healthcheck (`docker ps` shows `unhealthy` for one that stopped answering): the STF units with an HTTP port and the triproxies (a TCP connection), `stf-proxy`, `rethinkdb`, `adb-relay` (nginx listens on its ports), `wireguard` (the interface is up with the address of the server and the relay listens there on the ports of the nodes), `acme` (its last check of the certificate passed), `mcloud-grid` (the one of its image: `/grid/api/health` of the hub, `unhealthy` while the hub does not answer in time or a registration of a node hangs; the image stops a hub that stays `unhealthy` for 5 minutes and the container exits, so docker starts it again, see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#exit-codes-and-health)), and the units without a port, `stf-processor001`, `stf-reaper` and `stf-api-groups-engine`: they are healthy while they are connected to their ZeroMQ brokers and to RethinkDB (`stf-migrate` runs once); `stf-proxy` starts once `stf-app` is healthy. Docker restarts a service when it exits, not when it is unhealthy (`mcloud-grid` exits itself, see above). The checks run every 2 s while a service starts (the `start_interval` of its start period: `depends_on` starts the next services at once) and every 30 s once it is healthy, so a service that stopped answering is `unhealthy` within ~1.5 minutes: every check is a `docker exec` of ~60 ms of CPU, and the earlier intervals of 2-10 s were the largest CPU consumer of an idle server. The logs of every service are rotated (`LOG_MAX_SIZE`, `LOG_MAX_FILE`).
+
+### Memory limits
+
+Every service has a memory limit (`mem_limit`): a service that grows over it (a leak, a burst of load) is killed by the kernel and started again by docker (`restart: always`), alone. Without the limits the services, the databases and the JVMs, and the containers of the devices of a node on the same server share its memory with no bounds, and the OOM killer of the host picks any of them. The limits leave room above the use of a test farm (the peaks of a day: an STF unit up to ~150 MB, `mcloud-grid` ~1 GB, `mcloud-mdm-hmdm` ~1.3 GB before its heap was bounded, MySQL ~0.5 GB).
+
+| Variable of `.env` | Default | Services |
+| --- | --- | --- |
+| `MEM_LIMIT_STF` | `1g` | every STF unit and `stf-migrate` |
+| `MEM_LIMIT_RETHINKDB`, `RETHINKDB_CACHE_SIZE` | `2g`, `1024` | `rethinkdb` and its cache in MB (`--cache-size`, in the limit: keep it about half of the limit; the earlier `8192` needs a bigger limit) |
+| `MEM_LIMIT_GRID` | `5g` | `mcloud-grid`: its image runs the hub with a heap up to 4 GB (`-Xmx4G`) |
+| `MEM_LIMIT_HMDM`, `HMDM_JAVA_OPTS` | `2g`, `-Xmx1g` | `mcloud-mdm-hmdm` and the options of its JVM (`CATALINA_OPTS` of Tomcat): without `-Xmx` the JVM takes up to a quarter of the memory of the host |
+| `MEM_LIMIT_MDM_DB` | `1g` | `mcloud-mdm-mysql`, `mcloud-mdm-postgres` |
+| `MEM_LIMIT_NGINX` | `512m` | `stf-proxy`, `adb-relay`, `mcloud-mdm-mqtt` |
+| `MEM_LIMIT_TOOLS` | `512m` | `wireguard`, `acme`, `mcloud-mdm`, `mcloud-mdm-ca`, `mcloud-mdm-nanohub`, `mcloud-mdm-hmdm-init` |
+
+The values are the ones of docker (`768m`, `2g`); a change of `.env` needs `./zebrunner.sh restart`. `docker stats` shows the use and the limit of every service; a service that was killed for its limit has `OOMKilled` true (`docker inspect`) and is restarted: raise its limit.
 
 ## Endpoints
 
@@ -785,7 +802,7 @@ The tests write JUnit XML into `$JUNIT_DIR` when it is set. CI (`.github/workflo
 
 The end-to-end test of the farm (`.github/workflows/e2e.yml`, on the pushes and pull requests, every night and on demand) runs on a GitHub runner with KVM:
 
-1. `tests/e2e/build-images.sh` gives the images of the farm with an Android device of the `develop` branches of their repositories the tags of `.env.original` and of `mcloud-agent`: a repository on `develop` gives the image its CI published for the commit (`public.ecr.aws/zebrunner/<repository>:<VERSION>-develop-<sha>`) or, while the CI of the commit still runs, the one of the commit before (`<VERSION>-develop-latest`); the other branches are built from their source (and `mcloud-device` on a built `stf`); the uploader is pulled (`artifacts-uploader` is private). The inputs `ref` (all the repositories) and `refs` (single ones: `STF_REF=fix/x MCLOUD_AGENT_REF=feat/y`) of a manual run take other branches, as `E2E_REF` and `E2E_REFS` or `<REPOSITORY>_REF` of the script.
+1. `tests/e2e/build-images.sh` gives the images of the farm with an Android device of the `develop` branches of their repositories the tags of `.env.original` and of `mcloud-agent`: a repository on `develop` gives the image its CI published, `public.ecr.aws/zebrunner/<repository>:<VERSION>-develop-latest` (the only image of `develop`): the one of the commit (its label `org.opencontainers.image.version` is `<VERSION>-develop-<sha>`, in the log) or, while the CI of the commit still runs, of the commit before; the other branches are built from their source (and `mcloud-device` on a built `stf`); the uploader is pulled (`artifacts-uploader` is private). The inputs `ref` (all the repositories) and `refs` (single ones: `STF_REF=fix/x MCLOUD_AGENT_REF=feat/y`) of a manual run take other branches, as `E2E_REF` and `E2E_REFS` or `<REPOSITORY>_REF` of the script.
 2. `tests/e2e/emulator.sh` starts with an Android emulator (`android-emulator-runner`) and relays its adb to the containers.
 3. `tests/e2e/farm_test.sh` sets up and starts MCloud of this checkout with https (a self-signed certificate) and `AGENTS_ADDRESS` of the machine, MinIO for the artifacts and a node of `mcloud-agent` on the same machine with the emulator, enrolled with `node-invite` and `join`, then checks `nodes check`, the containers, the device in STF and in the grid, an Appium session with an app, the screen of the device in STF, the upload of a file to STF and the artifacts of the session (the video too) in S3.
 
