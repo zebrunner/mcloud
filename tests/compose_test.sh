@@ -408,6 +408,31 @@ run_check "the https configuration of nginx with the certificate of the user" \
 run_check "the configuration of adb-relay" \
   docker run --rm -e NGINX_ENTRYPOINT_QUIET_LOGS=1 -v "${HTTPS}/configuration/adb-relay/nginx.conf:/etc/nginx/nginx.conf:ro" \
   "nginx:$(sed -n 's/^TAG_NGINX=//p' "${HTTPS}/.env")" nginx -t
+# the STF units trust the self-signed certificate (README.md#https): an STF unit (its user, NODE_EXTRA_CA_CERTS and the
+# folder of the CA of docker-compose.yml) requests a server of the certificate; the key is readable for the server only
+# here
+mkdir -p "${WORK}/tls"
+cp "${HTTPS}/configuration/stf-proxy/ssl/ssl.crt" "${HTTPS}/configuration/stf-proxy/ssl/ssl.key" "${WORK}/tls/"
+chmod 644 "${WORK}/tls/ssl.key"
+# trusts <NODE_EXTRA_CA_CERTS>: an https request of an STF unit to a server of the certificate of the setup succeeds
+# run_check runs it
+# shellcheck disable=SC2329
+trusts() {
+  docker run --rm -e NODE_EXTRA_CA_CERTS="$1" -v "${HTTPS}/configuration/ca:/etc/mcloud/ca:ro" -v "${WORK}/tls:/tls:ro" \
+    "$(cd "$HTTPS" && docker compose config --images | grep '/stf:' | head -1)" node -e "
+const fs = require('fs'), https = require('https');
+const server = https.createServer({key: fs.readFileSync('/tls/ssl.key'), cert: fs.readFileSync('/tls/ssl.crt')}, (q, r) => r.end('ok'))
+  .listen(8443, () => https.get('https://localhost:8443/', (r) => process.exit(r.statusCode === 200 ? 0 : 1))
+    .on('error', (e) => { console.error(e.code); process.exit(1); }));"
+}
+ca_file="$(sed -n 's/^STF_URL_CA_FILE=//p' "${HTTPS}/.env")"
+check "the setup gives the STF units the CA of the self-signed certificate" "yes" \
+  "$([[ "$ca_file" == /etc/mcloud/ca/ca-*.pem ]] && echo yes)"
+run_check "an STF unit trusts the self-signed certificate of STF_URL" trusts "$ca_file"
+check "an STF unit without the CA does not trust it" "1" "$(
+  trusts "" > /dev/null 2>&1
+  echo "$?"
+)"
 
 section "shutdown"
 SHUTDOWN_CONFIRMED=1 zbr "" shutdown > /dev/null

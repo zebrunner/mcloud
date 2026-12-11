@@ -399,8 +399,8 @@ doctor_acme() {
   fi
 }
 
-# doctor_tls: the certificate of stf-proxy for https: there, its key, the shared pair of Zebrunner CE, its expiry and
-# its host; the settings of ACME
+# doctor_tls: the certificate of stf-proxy for https: there, its key, the shared pair of Zebrunner CE, its expiry, its
+# host and the trust of the STF units and of the MDM in it; the settings of ACME
 doctor_tls() {
   local dir="configuration/stf-proxy/ssl"
   local missing host end check subject issuer renew
@@ -408,6 +408,11 @@ doctor_tls() {
   local acme=""
   ui_section "TLS" "" "$dir"
   doctor_acme
+  # the workaround of an earlier MCloud for a self-signed certificate (README.md#https)
+  if [[ "$(doctor_value variables.env NODE_TLS_REJECT_UNAUTHORIZED)" == "0" ]]; then
+    doctor_warn "NODE_TLS_REJECT_UNAUTHORIZED=0 of variables.env turns off the check of every certificate of the STF units: a server on the way to STF_URL, OAuth2 or LDAP gets their requests." \
+      "remove it from variables.env, then ./zebrunner.sh restart: the STF units trust a self-signed certificate of STF_URL or the CA of ${TRUST_CA} (README.md#https)"
+  fi
   if acme_on && [[ -z "$(acme_settings_problems)" ]]; then
     acme=1
     # acme renews it ACME_RENEW_DAYS before its expiry, a check every 12 hours: a day later it failed; never more than
@@ -424,6 +429,7 @@ doctor_tls() {
   fi
   if ! grep -q '^[[:space:]]*ssl_certificate[[:space:]]' configuration/stf-proxy/nginx.conf 2> /dev/null; then
     ui_info "stf-proxy serves http: no certificate."
+    doctor_trust
     return 0
   fi
   missing="$(certificate_missing)"
@@ -485,6 +491,44 @@ doctor_tls() {
   if [[ -n "$subject" && "$subject" == "$issuer" ]]; then
     ui_info "The certificate is self-signed: the nodes trust its pin (the join string), the browsers and the tests warn."
   fi
+  doctor_trust
+}
+
+# doctor_trust: the CA of a certificate of no public CA the STF units and the MDM trust (patch/trust.sh): the one of the
+# certificate, written by the last start, and a ca.crt of the certificate
+doctor_trust() {
+  local anchor status name
+  local current
+  anchor="$(trust_anchor)"
+  status=$?
+  current="$(doctor_value .env STF_URL_CA_FILE)"
+  case "$status" in
+  0)
+    name="$(printf '%s\n' "$anchor" | trust_file)"
+    if [[ "$current" != "${TRUST_MOUNT}/${name}" || ! -f "${TRUST_DIR}/${name}" ]]; then
+      doctor_warn "The STF units and the MDM do not trust the certificate of STF_URL yet: it changed since the last start." \
+        "./zebrunner.sh start (README.md#https)"
+    elif [[ -f "$TRUST_CA" ]]; then
+      doctor_ok "The STF units and the MDM trust the certificate by its CA of ${TRUST_CA}"
+    else
+      doctor_ok "The STF units and the MDM trust the self-signed certificate"
+    fi
+    ;;
+  2)
+    doctor_fail "${TRUST_CA} is not the CA of the certificate (or not a PEM certificate): the STF units and the MDM do not trust it, the screenshots and the installs of the apps fail." \
+      "put the certificate of the CA that issued ${TRUST_CRT} into ${TRUST_CA} or remove it, then ./zebrunner.sh start (README.md#https)"
+    ;;
+  3)
+    doctor_warn "No CA of this server verifies the certificate and it has no self-signed root: the STF units and the MDM trust the public CAs only, the screenshots and the installs of the apps fail for a certificate of a private CA." \
+      "put the certificate of its CA into ${TRUST_CA}, then ./zebrunner.sh start (README.md#https)"
+    ;;
+  *)
+    if [[ -n "$current" ]]; then
+      doctor_warn "The STF units and the MDM still trust the CA of an earlier certificate: the certificate changed since the last start." \
+        "./zebrunner.sh start (README.md#https)"
+    fi
+    ;;
+  esac
 }
 
 # doctor_services: every service of docker-compose.yml (with the profiles of ADB_RELAY and MDM_ENABLED) is created

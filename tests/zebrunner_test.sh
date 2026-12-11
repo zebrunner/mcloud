@@ -575,6 +575,21 @@ cp "${SSL}/ssl.crt" "${WORK}/ssl.crt"
 output="$(zbr "\n\n\nn\nhttps\n\n\ny\n\n\ny\nmock\ny\nn\nn\n" setup)"
 check "a declined address is asked again" "https://mcloud.example.com:8082" "$(value .env STF_URL)"
 check_not_contains "a certificate is not reported" "missing:" "$output"
+# the STF units and the MDM trust the self-signed certificate (README.md#https, tests/trust_test.sh)
+ca_file="$(value .env STF_URL_CA_FILE)"
+check "the setup gives the containers the CA of a self-signed certificate" "yes" \
+  "$([[ "$ca_file" =~ ^/etc/mcloud/ca/ca-[0-9a-f]{12}\.pem$ ]] && echo yes)"
+check "the CA of a self-signed certificate is the certificate" "same" \
+  "$(cmp -s "${SSL}/ssl.crt" "${MCLOUD}/configuration/ca/${ca_file##*/}" && echo same)"
+check_contains "the setup reports the CA of a self-signed certificate" "The STF units and the MDM trust the self-signed certificate of STF_URL" "$output"
+cp "${SSL}/ssl.key" "${WORK}/ssl.key"
+certificate "${WORK}/renewed" mcloud.example.com
+cp "${WORK}/renewed/ssl.crt" "${WORK}/renewed/ssl.key" "${SSL}/"
+zbr "" start > /dev/null
+check "start gives the containers the CA of a new certificate" "same" \
+  "$(cmp -s "${SSL}/ssl.crt" "${MCLOUD}/configuration/ca/$(value .env STF_URL_CA_FILE | sed 's|.*/||')" && echo same)"
+check "start removes the CA of the earlier certificate" "1" "$(find "${MCLOUD}/configuration/ca" -name 'ca-*.pem' | grep -c .)"
+cp "${WORK}/ssl.crt" "${WORK}/ssl.key" "${SSL}/"
 check "the key of the certificate is readable for its owner only" "-rw-------" "$(mode configuration/stf-proxy/ssl/ssl.key)"
 check_contains "https listens with ssl" "listen 80 ssl;" "$(cat "${MCLOUD}/configuration/stf-proxy/nginx.conf")"
 check_contains "the ssl settings are uncommented" $'\n    ssl_certificate /etc/nginx/ssl/ssl.crt;' \
@@ -606,6 +621,7 @@ check_contains "the shared self-signed certificate is reported" "its private key
 rm -f "${SSL}/ssl.crt" "${SSL}/ssl.key"
 zbr "$(answers http "" "" "" "")" setup > /dev/null
 check "http needs no certificate" "http://mcloud.example.com:8082" "$(value .env STF_URL)"
+check "http needs no CA" ":" "$(value .env STF_URL_CA_FILE):$(find "${MCLOUD}/configuration/ca" -name 'ca-*.pem')"
 # invalid answers are asked again: a protocol, a host with a port and a host with the protocol, a port of letters and
 # one too big; the end of the input with an invalid value fails
 output="$(zbr "ftp\nhttp\nmcloud.example.com:80\nhttp://mcloud.example.com\nmcloud.example.com\nabc\n70000\n8080\ny\n\n\ny\nmock\ny\nn\nn\n" setup)"
@@ -1218,10 +1234,12 @@ check "the version before the setup is the one of .env.original" \
 mv "${WORK}/env.saved" "${MCLOUD}/.env"
 
 section "backup and restore"
+# the CA of a certificate of a private CA, put there by the user (README.md#https)
+echo "the CA of the user" > "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
 reset_calls
 zbr "" backup > /dev/null
 for file in variables.env .env backup/settings.env configuration/stf-proxy/nginx.conf configuration/stf-proxy/nginx.conf.sha256 \
-  configuration/stf-proxy/ssl/ssl.crt; do
+  configuration/stf-proxy/ssl/ssl.crt configuration/stf-proxy/ssl/ca.crt; do
   check "backup copies ${file}" "same" "$(cmp -s "${MCLOUD}/${file}" "${MCLOUD}/${file}.bak" && echo same)"
 done
 check_contains "backup archives the database" "run|--rm|--volumes-from|rethinkdb" "$(calls docker)"
@@ -1244,6 +1262,7 @@ compose|start|rethinkdb|stf-app|stf-websocket" "$(docker_calls | grep -v '^volum
 rm -f "${WORK}/running"
 # restore checks the backup first: without the archive of the database (the stub of docker writes none) nothing changes
 echo "changed" > "${MCLOUD}/variables.env"
+echo "changed" > "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
 reset_calls
 output="$(zbr "" restore)"
 check "restore without the archive of the database fails" "1" "$?"
@@ -1259,6 +1278,7 @@ tar -czf "${MCLOUD}/backup/rethinkdb.tar.gz" -C "$WORK" data
 reset_calls
 zbr "" restore > /dev/null
 check "restore brings variables.env back" "same" "$(cmp -s "${MCLOUD}/variables.env" "${MCLOUD}/variables.env.bak" && echo same)"
+check "restore brings the CA of the user back" "the CA of the user" "$(cat "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt")"
 check_contains "restore stops the services first" "compose|--profile|adb-relay|--profile|mdm|--profile|wireguard|--profile|acme|stop" "$(docker_calls | head -1)"
 check_contains "restore extracts the database" "tar -xzvf /var/backup/rethinkdb.tar.gz" "$(calls docker)"
 check_contains "restore extracts with the image of RethinkDB" "rethinkdb:${tag}|bash" "$(calls docker)"
@@ -1273,8 +1293,11 @@ check "restore of a backup without the checksum removes it" "no" \
 zbr "" backup > /dev/null
 check "backup without the checksum has none" "no" \
   "$([[ -e "${MCLOUD}/configuration/stf-proxy/nginx.conf.sha256.bak" ]] && echo yes || echo no)"
+rm -f "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
 zbr "$(answers "" "" "" "" "")" setup > /dev/null
 zbr "" backup > /dev/null
+check "backup without the CA of the user removes its earlier copy" "no" \
+  "$([[ -e "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt.bak" ]] && echo yes || echo no)"
 
 section "encrypted backup"
 ENCRYPTED="${MCLOUD}/backup/encrypted"
@@ -1322,7 +1345,7 @@ check_contains "backup names the encrypted archive" "The encrypted backup: backu
 expected=""
 for file in .env.bak backup/rethinkdb.tar.gz backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
   configuration/stf-proxy/nginx.conf.sha256.bak configuration/stf-proxy/ssl/ssl.crt.bak configuration/stf-proxy/ssl/ssl.key.bak \
-  variables.env.bak; do
+  configuration/stf-proxy/ssl/ca.crt.bak variables.env.bak; do
   if [[ -f "${MCLOUD}/${file}" ]]; then
     expected="${expected} ${file}"
   fi
@@ -2237,6 +2260,7 @@ check_contains "shutdown --help explains the shutdown" "> ./zebrunner.sh shutdow
 zbr "n\n" shutdown > /dev/null
 check "a declined shutdown keeps the settings" "yes:" "$([[ -f "${MCLOUD}/.env" ]] && echo yes):$(docker_calls)"
 printf '%s\n' mcloud_stf-db-volume mcloud_stf-temp-volume > "${WORK}/volumes"
+touch "${MCLOUD}/configuration/ca/ca-000000000000.pem" "${SSL}/ca.crt"
 reset_calls
 zbr_env=(SHUTDOWN_CONFIRMED=1)
 zbr "" shutdown > /dev/null
@@ -2255,6 +2279,8 @@ for file in variables.env.bak .env.bak backup/settings.env.bak configuration/stf
   check "shutdown removes the backup ${file}" "no" "$([[ -e "${MCLOUD}/${file}" ]] && echo yes || echo no)"
 done
 check "shutdown keeps the certificate of the user" "yes" "$([[ -f "${SSL}/ssl.crt" && -f "${SSL}/ssl.key" ]] && echo yes)"
+check "shutdown removes the copy of the CA of the certificate" "" "$(find "${MCLOUD}/configuration/ca" -name 'ca-*.pem')"
+check "shutdown keeps the CA of the user" "yes" "$([[ -f "${SSL}/ca.crt" ]] && echo yes)"
 check "shutdown keeps the copies of the certificate of the user" "yes" \
   "$([[ -f "${SSL}/ssl.crt.bak" && -f "${SSL}/ssl.key.bak" ]] && echo yes)"
 check "shutdown keeps the archive of the database" "yes" "$([[ -f "${MCLOUD}/backup/rethinkdb.tar.gz" ]] && echo yes)"
