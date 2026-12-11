@@ -356,13 +356,32 @@ check_contains "a new certificate without a start is a warning" \
   "warn The STF units and the MDM do not trust the certificate of STF_URL yet: it changed since the last start." "$OUT"
 check_contains "the fix of a new certificate is a start" "fix ./zebrunner.sh start (README.md#https)" "$OUT"
 healthy
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Test CA" -keyout "${WORK}/ca.key" \
-  -out "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" > /dev/null 2>&1
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Test CA" -addext "basicConstraints=critical,CA:TRUE" \
+  -keyout "${WORK}/ca.key" -out "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" > /dev/null 2>&1
 zbr doctor
 check "a ca.crt of another certificate fails" "1" "$STATUS"
 check_contains "a ca.crt of another certificate is reported" \
   "configuration/stf-proxy/ssl/ca.crt is not the CA of the certificate (or not a PEM certificate)" "$OUT"
+# a certificate of a private CA: with its CA in ca.crt, then without it
+openssl req -new -newkey rsa:2048 -nodes -subj /CN=mcloud.example.com -keyout "${MCLOUD}/configuration/stf-proxy/ssl/ssl.key" \
+  -out "${WORK}/leaf.csr" > /dev/null 2>&1
+printf 'subjectAltName=DNS:mcloud.example.com\n' > "${WORK}/leaf.ext"
+openssl x509 -req -in "${WORK}/leaf.csr" -CA "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" -CAkey "${WORK}/ca.key" -set_serial 7 \
+  -days 365 -extfile "${WORK}/leaf.ext" -out "${MCLOUD}/configuration/stf-proxy/ssl/ssl.crt" > /dev/null 2>&1
+chmod 600 "${MCLOUD}/configuration/stf-proxy/ssl/ssl.key"
+name="ca-$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12])' "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt").pem"
+rm -f "${MCLOUD}/configuration/ca/"ca-*.pem
+cp "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" "${MCLOUD}/configuration/ca/${name}"
+set_value .env STF_URL_CA_FILE "/etc/mcloud/ca/${name}"
+zbr doctor
+check_contains "the CA of ca.crt the STF units trust is ok" \
+  "ok   The STF units and the MDM trust the certificate by its CA of configuration/stf-proxy/ssl/ca.crt" "$OUT"
 rm -f "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
+zbr doctor
+check_contains "a certificate of a private CA without ca.crt is a warning" \
+  "warn No CA of this server verifies the certificate and it has no self-signed root" "$OUT"
+check_contains "the fix of a certificate of a private CA is its CA in ca.crt" \
+  "fix put the certificate of its CA into configuration/stf-proxy/ssl/ca.crt, then ./zebrunner.sh start" "$OUT"
 set_value variables.env NODE_TLS_REJECT_UNAUTHORIZED 0
 zbr doctor
 check_contains "the check of the certificates turned off is a warning" \

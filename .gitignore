@@ -36,6 +36,8 @@ configuration/mdm/mqtt.conf
 configuration/stf-proxy/htpasswd/
 configuration/stf-proxy/ssl/ssl.crt
 configuration/stf-proxy/ssl/ssl.key
+# the CA of a certificate of a private CA, put there by the user (README.md#https)
+configuration/stf-proxy/ssl/ca.crt
 # the credentials of the DNS provider of the service acme and the pair it writes before the rename (README.md#acme)
 acme.env
 acme.env.*

@@ -1161,6 +1161,17 @@ check_contains "root gives variables.env back to the owner of the folder" "${own
 check_contains "root gives stf-token back to the owner of the folder" \
   "${owner}|configuration/adb-relay/stf-token" "$(calls chown)"
 check_contains "root gives grid.env back to the owner of the folder" "${owner}|grid.env" "$(calls chown)"
+check_contains "root gives the CA of the certificate back to the owner of the folder" "${owner}|configuration/ca/ca-" "$(calls chown)"
+# the CA of the self-signed certificate cannot be written (a file in place of its folder): nothing is started
+mv "${MCLOUD}/configuration/ca" "${WORK}/ca.saved"
+touch "${MCLOUD}/configuration/ca"
+reset_calls
+output="$(zbr "" start)"
+check "start without the folder of the CA fails" "1" "$?"
+check_contains "the folder of the CA is reported" "is not writable for" "$output"
+check "start without the folder of the CA starts nothing" "" "$(calls docker | grep '^compose|.*up')"
+rm -f "${MCLOUD}/configuration/ca"
+mv "${WORK}/ca.saved" "${MCLOUD}/configuration/ca"
 
 section "STF_TOKEN of the admin"
 token="$(printf 'a%.0s' $(seq 64))"
@@ -1326,6 +1337,7 @@ SSH_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'k%.0s' $(seq 43))"
 # the comment of the ssh key is not passed to age
 set_env BACKUP_AGE_RECIPIENTS "'${AGE_KEY}, ${SSH_KEY} admin@example.com'"
 tar -czf "${MCLOUD}/backup/rethinkdb.tar.gz" -C "$WORK" data
+echo "the CA of the user" > "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
 reset_calls
 output="$(zbr "" backup)"
 check "backup with BACKUP_AGE_RECIPIENTS succeeds" "0" "$?"
@@ -1344,14 +1356,17 @@ check "age encrypts for every recipient, the ssh key without its comment" "-r|${
 check_contains "backup names the encrypted archive" "The encrypted backup: backup/encrypted/${name} and its .sha256, the newest 7 are kept" "$output"
 expected=""
 for file in .env.bak backup/rethinkdb.tar.gz backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
-  configuration/stf-proxy/nginx.conf.sha256.bak configuration/stf-proxy/ssl/ssl.crt.bak configuration/stf-proxy/ssl/ssl.key.bak \
-  configuration/stf-proxy/ssl/ca.crt.bak variables.env.bak; do
+  configuration/stf-proxy/nginx.conf.sha256.bak configuration/stf-proxy/ssl/ca.crt.bak configuration/stf-proxy/ssl/ssl.crt.bak \
+  configuration/stf-proxy/ssl/ssl.key.bak variables.env.bak; do
   if [[ -f "${MCLOUD}/${file}" ]]; then
     expected="${expected} ${file}"
   fi
 done
 check "the archive has the files of the backup with their paths in the folder" "${expected# }" \
   "$(tail -c +10 "${ENCRYPTED}/${name}" | tar -tf - | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check_contains "the archive has the copy of the CA of the user" "configuration/stf-proxy/ssl/ca.crt.bak" \
+  "$(tail -c +10 "${ENCRYPTED}/${name}" | tar -tf -)"
+rm -f "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
 check "no tar and no part of an archive stays on the disk" "" \
   "$(cd "$MCLOUD" && find . \( -name '*.tar' -o -name '*.tmp' \) -print)"
 # the archive extracted into another folder, then restore of that folder
