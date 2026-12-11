@@ -10,7 +10,7 @@ copy_repo() {
     configuration/adb-relay/stf-token configuration/wireguard/private-key configuration/wireguard/stf-token configuration/wireguard/stf-api.env \
     configuration/stf-proxy/ssl/ssl.crt configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/htpasswd/mcloud.htpasswd grid.env \
     configuration/stf-proxy/grid-auth.conf configuration/stf-proxy/trusted-proxies.conf mdm.env configuration/stf-proxy/mdm/*.conf configuration/mdm/mqtt.conf \
-    configuration/mdm/android/*.apk && rm -rf backup/encrypted &&
+    configuration/mdm/android/*.apk configuration/stf-proxy/ssl/ca.crt configuration/ca/ca-*.pem && rm -rf backup/encrypted &&
     find . -name '*.bak' -delete)
 }
 

@@ -148,7 +148,7 @@ backup_encrypted() {
   local volume
   for file in variables.env.bak .env.bak backup/settings.env.bak configuration/stf-proxy/nginx.conf.bak \
     configuration/stf-proxy/nginx.conf.sha256.bak configuration/stf-proxy/ssl/ssl.crt.bak \
-    configuration/stf-proxy/ssl/ssl.key.bak "${MDM_ENV}.bak" "${ACME_ENV}.bak" backup/rethinkdb.tar.gz; do
+    configuration/stf-proxy/ssl/ssl.key.bak "${TRUST_CA}.bak" "${MDM_ENV}.bak" "${ACME_ENV}.bak" backup/rethinkdb.tar.gz; do
     if [[ -f "$file" ]]; then
       files+=("$file")
     fi

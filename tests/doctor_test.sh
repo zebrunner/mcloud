@@ -139,6 +139,18 @@ healthy() {
   sed -e 's/listen 80/listen 80 ssl/' -e 's/#    ssl_/    ssl_/' "${MCLOUD}/configuration/stf-proxy/nginx.conf.original" \
     > "${MCLOUD}/configuration/stf-proxy/nginx.conf"
   certificate mcloud.example.com 365
+  trusted
+}
+
+# trusted: the CA of the self-signed certificate the STF units and the MDM trust, as ./zebrunner.sh start writes it
+# (patch/trust.sh): the certificate itself in configuration/ca, its path in the containers in STF_URL_CA_FILE
+trusted() {
+  local crt="${MCLOUD}/configuration/stf-proxy/ssl/ssl.crt"
+  local name
+  name="ca-$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12])' "$crt").pem"
+  rm -f "${MCLOUD}/configuration/ca/"ca-*.pem
+  cp "$crt" "${MCLOUD}/configuration/ca/${name}"
+  set_value .env STF_URL_CA_FILE "/etc/mcloud/ca/${name}"
 }
 
 # certificate <host> <days>: a self-signed certificate of the host valid for the days, and its key
@@ -156,7 +168,8 @@ check_contains "the summary" "0 fail" "$OUT"
 for line in "Docker 29.1.0" "docker compose 2.29.7" "The disk of docker (/var/lib/docker): 40% used" \
   "The docker network infra exists" "STF_URL https://mcloud.example.com" "AGENTS_ADDRESS 10.0.0.5 is an address of this server" \
   "The secrets of variables.env are set" "The files with secrets are readable for their owner only" \
-  "The certificate is valid until" "The certificate is self-signed" "The 6 services run" \
+  "The certificate is valid until" "The certificate is self-signed" "The STF units and the MDM trust the self-signed certificate" \
+  "The 6 services run" \
   "STF_TOKEN is an access token of the admin admin@zebrunner.com" "The grid answers on 10.0.0.5:4446" \
   "STF_URL https://mcloud.example.com answers from this server (HTTP 302)" \
   "The ports of the nodes listen on 10.0.0.5: 4446, 7250, 7270" \
@@ -328,10 +341,57 @@ check_contains "a missing certificate fails" "its certificate is missing: config
 healthy
 cp "${MCLOUD}/configuration/stf-proxy/nginx.conf.original" "${MCLOUD}/configuration/stf-proxy/nginx.conf"
 set_value .env STF_URL http://localhost:8082
+set_value .env STF_URL_CA_FILE ""
 set_value variables.env STF_URL http://localhost:8082
 zbr doctor
 check_contains "http has no certificate" "stf-proxy serves http: no certificate." "$OUT"
 check_not_contains "http of localhost is not a warning" "is http:" "$OUT"
+check_not_contains "http needs no CA" "The STF units and the MDM" "$OUT"
+
+section "the trust of the STF units and of the MDM"
+healthy
+certificate mcloud.example.com 365
+zbr doctor
+check_contains "a new certificate without a start is a warning" \
+  "warn The STF units and the MDM do not trust the certificate of STF_URL yet: it changed since the last start." "$OUT"
+check_contains "the fix of a new certificate is a start" "fix ./zebrunner.sh start (README.md#https)" "$OUT"
+healthy
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Test CA" -addext "basicConstraints=critical,CA:TRUE" \
+  -keyout "${WORK}/ca.key" -out "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" > /dev/null 2>&1
+zbr doctor
+check "a ca.crt of another certificate fails" "1" "$STATUS"
+check_contains "a ca.crt of another certificate is reported" \
+  "configuration/stf-proxy/ssl/ca.crt is not the CA of the certificate (or not a PEM certificate)" "$OUT"
+# a certificate of a private CA: with its CA in ca.crt, then without it
+openssl req -new -newkey rsa:2048 -nodes -subj /CN=mcloud.example.com -keyout "${MCLOUD}/configuration/stf-proxy/ssl/ssl.key" \
+  -out "${WORK}/leaf.csr" > /dev/null 2>&1
+printf 'subjectAltName=DNS:mcloud.example.com\n' > "${WORK}/leaf.ext"
+openssl x509 -req -in "${WORK}/leaf.csr" -CA "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" -CAkey "${WORK}/ca.key" -set_serial 7 \
+  -days 365 -extfile "${WORK}/leaf.ext" -out "${MCLOUD}/configuration/stf-proxy/ssl/ssl.crt" > /dev/null 2>&1
+chmod 600 "${MCLOUD}/configuration/stf-proxy/ssl/ssl.key"
+name="ca-$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12])' "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt").pem"
+rm -f "${MCLOUD}/configuration/ca/"ca-*.pem
+cp "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt" "${MCLOUD}/configuration/ca/${name}"
+set_value .env STF_URL_CA_FILE "/etc/mcloud/ca/${name}"
+zbr doctor
+check_contains "the CA of ca.crt the STF units trust is ok" \
+  "ok   The STF units and the MDM trust the certificate by its CA of configuration/stf-proxy/ssl/ca.crt" "$OUT"
+rm -f "${MCLOUD}/configuration/stf-proxy/ssl/ca.crt"
+zbr doctor
+check_contains "a certificate of a private CA without ca.crt is a warning" \
+  "warn No CA of this server verifies the certificate and it has no self-signed root" "$OUT"
+check_contains "the fix of a certificate of a private CA is its CA in ca.crt" \
+  "fix put the certificate of its CA into configuration/stf-proxy/ssl/ca.crt, then ./zebrunner.sh start" "$OUT"
+set_value variables.env NODE_TLS_REJECT_UNAUTHORIZED 0
+zbr doctor
+check_contains "the check of the certificates turned off is a warning" \
+  "NODE_TLS_REJECT_UNAUTHORIZED=0 of variables.env turns off the check of every certificate of the STF units" "$OUT"
+healthy
+cp "${MCLOUD}/configuration/stf-proxy/nginx.conf.original" "${MCLOUD}/configuration/stf-proxy/nginx.conf"
+set_value .env STF_URL http://localhost:8082
+zbr doctor
+check_contains "the CA of an earlier certificate is a warning" \
+  "The STF units and the MDM still trust the CA of an earlier certificate" "$OUT"
 
 section "ACME"
 healthy

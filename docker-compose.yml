@@ -29,6 +29,9 @@ x-logging: &logging
 # grid and the private key of the WireGuard tunnel are of no STF unit
 x-stf-environment: &stf-environment
   NODE_ENV: production
+  # the CA of a certificate of STF_URL of no public CA (configuration/ca, README.md#https): the units fetch the files of
+  # the storage from STF_URL; empty for a public CA, written by ./zebrunner.sh setup and start
+  NODE_EXTRA_CA_CERTS: "${STF_URL_CA_FILE:-}"
   STF_TOKEN: ""
   GRID_AUTH_SECRET: ""
   NODES_WG_PRIVATE_KEY: ""
@@ -61,6 +64,9 @@ x-stf: &stf
   image: "public.ecr.aws/zebrunner/stf:${TAG_STF}"
   env_file:
     - variables.env
+  # NODE_EXTRA_CA_CERTS of x-stf-environment: the CA of a certificate of STF_URL of no public CA
+  volumes: &stf-volumes
+    - ./configuration/ca:/etc/mcloud/ca:ro
   environment:
     <<:
       - *stf-environment
@@ -312,6 +318,7 @@ services:
     # the database; SECRET for stf token-add of ./zebrunner.sh start (an STF before the hashed access tokens signs them)
     environment:
       <<: [*stf-environment, *no-sign-in-secrets, *no-storage-token, *no-curve-server, *no-curve-client]
+    volumes: *stf-volumes
     command: stf migrate
     depends_on:
       rethinkdb:
@@ -374,6 +381,7 @@ services:
     healthcheck: *http-healthcheck
     volumes:
       - "stf-temp-volume:/data"
+      - ./configuration/ca:/etc/mcloud/ca:ro
     command: stf storage-temp --port 3000 --save-dir /data
   # the CURVE servers: the secret key of the server, the key of the server units and STF_STORAGE_TOKEN to read the keys of
   # the nodes from stf-api; no database
@@ -472,10 +480,15 @@ services:
       # of Headwind MDM
       - MDM_ANDROID_MQTT_LISTEN=:1883
       - HMDM_MQTT_BROKER=mcloud-mdm-hmdm:31000
+      # the CA of a certificate of STF_URL of no public CA (README.md#https): the enrollment profile of iOS installs it
+      # and pins the MDM to it, the setup of the Android agents gives it to them; empty for a public CA
+      - MDM_TLS_CA_FILE=${STF_URL_CA_FILE:-}
+      - HMDM_TLS_CA_FILE=${STF_URL_CA_FILE:-}
     volumes:
       - "mcloud-mdm-data:/data"
       # the Android agent (configuration/mdm/android/mcloud-mdm-agent.apk), put there by the operator
       - ./configuration/mdm/android:/android:ro
+      - ./configuration/ca:/etc/mcloud/ca:ro
     # the admin UI: this server only, an ssh tunnel (MDM_ADMIN_PUBLIC=true publishes it on /mcloud/mdm/ too)
     ports:
       - "127.0.0.1:${MDM_ADMIN_PORT:-9101}:8081"
