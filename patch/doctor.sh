@@ -159,10 +159,10 @@ doctor_host() {
   return 0
 }
 
-# doctor_settings: STF_URL, AGENTS_ADDRESS and ADB_RELAY_PORTS of .env, the secrets of variables.env, the files of the
+# doctor_settings: STF_URL, AGENTS_ADDRESS, ADB_RELAY_PORTS and ADB_RELAY_ADDRESSES of .env, the secrets of variables.env, the files of the
 # secrets and the encrypted backup
 doctor_settings() {
-  local url host agents name value missing public private_files file mode
+  local url host agents name value missing public private_files file mode address absent unchecked
   local secrets_ok=1
   ui_section "Settings" "" ".env, variables.env"
   url="$(doctor_value .env STF_URL)"
@@ -212,6 +212,30 @@ doctor_settings() {
         "set ADB_RELAY_PORTS of .env to the range of the remote debug ports opened in the firewall (e.g. 7400-7999), then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
     else
       doctor_ok "adb-relay relays the remote debug ports ${value} (the ports of MCloud excluded)"
+    fi
+    value="$(doctor_value .env ADB_RELAY_ADDRESSES)"
+    if ! valid_relay_addresses "$value"; then
+      doctor_fail "ADB_RELAY_ADDRESSES of .env '${value}' is not a list of IPv4 addresses: adb-relay relays no device." \
+        "set ADB_RELAY_ADDRESSES of .env to the addresses of this server the users reach (e.g. its LAN address), empty for every address, then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
+    elif [[ -n "$value" ]]; then
+      absent=""
+      unchecked=""
+      for address in ${value//,/ }; do
+        host_has_address "$address"
+        case $? in
+        0) ;;
+        1) absent="${absent:+${absent} }${address}" ;;
+        *) unchecked=1 ;;
+        esac
+      done
+      if [[ -n "$absent" ]]; then
+        doctor_fail "ADB_RELAY_ADDRESSES of .env has ${absent}, not an address of this server: adb-relay can't listen there." \
+          "set ADB_RELAY_ADDRESSES of .env to the addresses of this server the users reach (its LAN address), then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
+      elif [[ -n "$unchecked" ]]; then
+        ui_info "ADB_RELAY_ADDRESSES ${value} is not checked: no ip and no ifconfig on this server."
+      else
+        doctor_ok "adb-relay listens on ${value} only"
+      fi
     fi
   fi
   value="$(doctor_value variables.env SECRET)"

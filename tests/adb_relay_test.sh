@@ -152,6 +152,14 @@ server {
 }' "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" true)"
 check_not_contains "no PROXY protocol header with false" "proxy_protocol" \
   "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" false)"
+# shellcheck disable=SC2016 # $server_port of nginx
+check "the addresses of ADB_RELAY_ADDRESSES only" '# a of n1
+server {
+  listen 192.0.2.10:7405 so_keepalive=on;
+  listen 198.51.100.10:7405 so_keepalive=on;
+  proxy_protocol on;
+  proxy_pass 192.168.77.2:$server_port;
+}' "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" true "192.0.2.10 198.51.100.10")"
 
 section "the ports of the server"
 # shellcheck disable=SC2016 # $server_port of nginx
@@ -167,18 +175,34 @@ server {
 }'
 check "the relayed devices of the servers" "7405/a/n1 7406/b/n2" "$(relayed_of <<< "$servers")"
 check "no server, no relayed device" "" "$(relayed_of <<< "")"
+# shellcheck disable=SC2016 # $server_port of nginx
+servers_on='# a of n1
+server {
+  listen 192.0.2.10:7405 so_keepalive=on;
+  listen 198.51.100.10:7405 so_keepalive=on;
+  proxy_pass 192.168.77.2:$server_port;
+}
+# b of n2
+server {
+  listen 192.0.2.10:7406 so_keepalive=on;
+  listen 198.51.100.10:7406 so_keepalive=on;
+  proxy_pass 192.168.77.3:$server_port;
+}'
+check "the relayed devices of the servers on the addresses" "7405/a/n1 7406/b/n2" "$(relayed_of <<< "$servers_on")"
 PROC="${WORK}/proc"
 nginx_pid=4242
 mkdir -p "${PROC}/net" "${PROC}/4242/fd"
-# proc_sockets <port:inode>...: the listening sockets of ${PROC}/net/tcp (and a connected one), nginx has the inodes of
-# ${PROC}/4242/fd
+# proc_sockets <port:inode[:hex address]>...: the listening sockets of ${PROC}/net/tcp (and a connected one), every
+# address (00000000) without the address of the kernel; nginx has the inodes of ${PROC}/4242/fd
 proc_sockets() {
-  local entry
+  local entry inode
   {
     echo "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
     for entry in "$@"; do
-      printf '   0: 00000000:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 %s 1\n' \
-        "${entry%%:*}" "${entry#*:}"
+      inode="${entry#*:}"
+      [[ "$entry" == *:*:* ]] || entry="${entry}:00000000"
+      printf '   0: %s:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 %s 1\n' \
+        "${entry##*:}" "${entry%%:*}" "${inode%%:*}"
     done
     echo "   9: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000     0        0 999 1"
   } > "${PROC}/net/tcp"
@@ -186,12 +210,36 @@ proc_sockets() {
 proc_sockets 8082:100 7405:200 7406:300
 ln -sf "socket:[200]" "${PROC}/4242/fd/6"
 ln -sf "pipe:[201]" "${PROC}/4242/fd/7"
-check "the listening sockets of the server" "8082 100
-7405 200
-7406 300" "$(listening_sockets)"
+check "the listening sockets of the server" "8082 100 *
+7405 200 *
+7406 300 *" "$(listening_sockets)"
 check "the ports of nginx" "7405" "$(ports_of nginx)"
 check "the ports of other programs" "8082 7406" "$(ports_of other)"
 check "the ports nginx does not listen on" "7406 " "$(missing_ports <<< "$servers")"
+check "the ports nginx does not listen on, of the servers on the addresses" "7406 " "$(missing_ports <<< "$servers_on")"
+# 10.234.0.3:7405 and 192.0.2.10:7406 (little endian), 127.0.0.1:7407; 7405 of nginx on 192.0.2.10
+proc_sockets 7405:200:0A0200C0 7405:400:0300EA0A 7406:300:0A0200C0 7407:500:0100007F 8082:100
+check "the addresses of the listening sockets" "7405 200 192.0.2.10
+7405 400 10.234.0.3
+7406 300 192.0.2.10
+7407 500 127.0.0.1
+8082 100 *" "$(listening_sockets)"
+check "the ports of other programs on every address" "7405 7406 7407 8082" "$(ports_of other)"
+check "the ports of other programs on the addresses of the relay or on every address" "7406 8082" \
+  "$(ports_of other "192.0.2.10 198.51.100.10")"
+{
+  echo "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
+  echo "   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 700 1"
+  echo "   1: 0000000000000000FFFF00000A0200C0:1CEE 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 701 1"
+  echo "   2: 00000000000000000000000001000000:1CEF 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 702 1"
+} > "${PROC}/net/tcp6"
+check "the addresses of tcp6: every address, an IPv4-mapped one, another IPv6 one" "8080 700 *
+7406 701 192.0.2.10
+7407 702 v6" "$(listening_sockets | grep -E ' 70[0-9]( |$)')"
+check "an IPv6 socket on another address keeps no port from the relay on the addresses" "7406 8082 8080" \
+  "$(ports_of other "192.0.2.10")"
+rm -f "${PROC}/net/tcp6"
+proc_sockets 8082:100 7405:200 7406:300
 rm -f "${PROC}/4242/fd/6" "${PROC}/4242/fd/7"
 check "without the descriptors of nginx every port is one of nginx" "8082 7405 7406:" "$(ports_of nginx):$(ports_of other)"
 ln -sf "socket:[200]" "${PROC}/4242/fd/6"
@@ -215,6 +263,19 @@ check "a port range" "7400 7499" "$(port_range 7400-7499)"
 for value in 7400 7499-7400 80-90 7400-70000 x-y ""; do
   check "'${value}' is not a port range" "1" "$(
     port_range "$value" > /dev/null
+    echo "$?"
+  )"
+done
+check "no addresses: every address" "0:" "$(
+  addresses="$(listen_addresses "")"
+  echo "$?:${addresses}"
+)"
+check "the addresses of ADB_RELAY_ADDRESSES, separated by commas or spaces" "192.0.2.10 198.51.100.10 203.0.113.1" \
+  "$(listen_addresses " 192.0.2.10, 198.51.100.10,,203.0.113.1 192.0.2.10")"
+check "an address without the leading zeros" "10.1.2.3" "$(listen_addresses "010.001.02.3")"
+for value in 0.0.0.0 192.0.2 192.0.2.256 relay.example.com "::1" "192.0.2.10/24" "192.0.2.10:7400" "*"; do
+  check "'${value}' is not an address to listen on" "1" "$(
+    listen_addresses "192.0.2.10,${value}" > /dev/null
     echo "$?"
   )"
 done
