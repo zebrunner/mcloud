@@ -156,6 +156,7 @@ services:
     environment:
       - ADB_RELAY=${ADB_RELAY:-false}
       - ADB_RELAY_PORTS=${ADB_RELAY_PORTS:-}
+      - ADB_RELAY_ADDRESSES=${ADB_RELAY_ADDRESSES:-}
       - ADB_RELAY_SYNC_SECONDS=${ADB_RELAY_SYNC_SECONDS:-300}
       # the address of the client to the node in a PROXY protocol header (the allowlist of the remote debug of the node)
       - ADB_RELAY_PROXY_PROTOCOL=${ADB_RELAY_PROXY_PROTOCOL:-true}

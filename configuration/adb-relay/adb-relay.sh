@@ -42,6 +42,24 @@ port_range() {
   echo "$first $last"
 }
 
+# listen_addresses <addresses>: the IPv4 addresses of the server the relay listens on (ADB_RELAY_ADDRESSES, separated by
+# commas or spaces), separated by spaces; nothing for an empty value (every address); fails for another value
+listen_addresses() {
+  local entries=() entry octets=() addresses=""
+  IFS=', ' read -r -a entries <<< "$1"
+  for entry in "${entries[@]+"${entries[@]}"}"; do
+    [[ -n "$entry" ]] || continue
+    [[ "$entry" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    IFS='.' read -r -a octets <<< "$entry"
+    ((10#${octets[0]} <= 255 && 10#${octets[1]} <= 255 && 10#${octets[2]} <= 255 && 10#${octets[3]} <= 255)) || return 1
+    entry="$((10#${octets[0]})).$((10#${octets[1]})).$((10#${octets[2]})).$((10#${octets[3]}))"
+    # every address is the empty value
+    [[ "$entry" != "0.0.0.0" ]] || return 1
+    [[ " ${addresses} " == *" ${entry} "* ]] || addresses="${addresses:+${addresses} }${entry}"
+  done
+  echo "$addresses"
+}
+
 # devices_of_json: the devices of a JSON answer of GET /api/v1/nodes/relay of STF (stdin), a line per device:
 # <serial>|<label of the node>|<address of the node>|<connectPort>; fails when the answer has no devices
 devices_of_json() {
@@ -63,13 +81,13 @@ relay_devices() {
 # spaces
 relayed_of() {
   awk '
-    $1 == "#" && $3 == "of" { serial = $2; label = $4 }
-    $1 == "listen" { port = $2; printf "%s%s/%s/%s", sep, port, serial, label; sep = " " }
+    $1 == "#" && $3 == "of" { serial = $2; label = $4; listed = 0 }
+    $1 == "listen" && !listed { port = $2; sub(/.*:/, "", port); printf "%s%s/%s/%s", sep, port, serial, label; sep = " "; listed = 1 }
   '
 }
 
-# listening_sockets: the TCP sockets of the server that listen, a line per socket: `<port> <inode>`; nothing without
-# ${PROC}/net/tcp (not Linux)
+# listening_sockets: the TCP sockets of the server that listen, a line per socket: `<port> <inode> <address>` (the
+# address as sockets.awk gives it); nothing without ${PROC}/net/tcp (not Linux)
 listening_sockets() {
   cat "${PROC}/net/tcp" "${PROC}/net/tcp6" 2> /dev/null | awk -f "${AWK_DIR}/sockets.awk"
 }
@@ -85,14 +103,16 @@ nginx_inodes() {
   done
 }
 
-# ports_of <owner>: the listening ports of nginx (owner nginx) or of the other programs of the server (owner other),
-# separated by spaces; without the descriptors of nginx every port is one of nginx (no port is taken for one of
-# another program, a reload is checked by the ports only)
+# ports_of <owner> [<addresses>]: the listening ports of nginx (owner nginx) or of the other programs of the server
+# (owner other), separated by spaces; with the addresses the relay listens on (listen_addresses) only the ports of
+# other programs on one of them or on every address, the others do not keep nginx from them. Without the descriptors of
+# nginx every port is one of nginx (no port is taken for one of another program, a reload is checked by the ports only)
 ports_of() {
   local inodes
   inodes="$(nginx_inodes | tr '\n' ' ')"
-  listening_sockets | awk -v owner="$1" -v inodes=" ${inodes}" '
+  listening_sockets | awk -v owner="$1" -v inodes=" ${inodes}" -v addresses=" ${2:-} " '
     { mine = inodes == " " || index(inodes, " " $2 " ") > 0 }
+    owner == "other" && addresses != "  " && $3 != "*" && index(addresses, " " $3 " ") == 0 { next }
     (owner == "nginx" && mine) || (owner == "other" && !mine) { if (!seen[$1]++) { printf "%s%s", sep, $1; sep = " " } }
   '
 }
@@ -103,7 +123,7 @@ missing_ports() {
   local listening
   [[ -r "${PROC}/net/tcp" ]] || return 0
   listening=" $(ports_of nginx) "
-  awk '$1 == "listen" { print $2 }' | while read -r port; do
+  awk '$1 == "listen" { port = $2; sub(/.*:/, "", port); if (!seen[port]++) print port }' | while read -r port; do
     [[ "$listening" == *" ${port} "* ]] || printf '%s ' "$port"
   done
 }
@@ -122,16 +142,18 @@ reload_nginx() {
   return 1
 }
 
-# servers_of <resolvers> [<proxy protocol>]: the servers of nginx of the relay lines of relay_devices (stdin), the
-# resolvers (of /etc/resolv.conf) for the nodes given by name; with the proxy protocol `true` the node gets the address of
-# the client in a PROXY protocol header first (its allowlist checks it, ADB_RELAY_PROXY_PROTOCOL)
+# servers_of <resolvers> [<proxy protocol>] [<addresses>]: the servers of nginx of the relay lines of relay_devices
+# (stdin), the resolvers (of /etc/resolv.conf) for the nodes given by name; with the proxy protocol `true` the node gets
+# the address of the client in a PROXY protocol header first (its allowlist checks it, ADB_RELAY_PROXY_PROTOCOL); with
+# the addresses (listen_addresses, separated by spaces) nginx listens on them only, on every address otherwise
 servers_of() {
-  awk -v resolvers="$1" -v proxy_protocol="${2:-false}" '
-    BEGIN { FS = "|" }
+  awk -v resolvers="$1" -v proxy_protocol="${2:-false}" -v addresses="${3:-}" '
+    BEGIN { FS = "|"; address_count = split(addresses, address_list, " ") }
     $1 == "relay" {
       print "# " $4 " of " $5
       print "server {"
-      print "  listen " $2 " so_keepalive=on;"
+      if (address_count == 0) print "  listen " $2 " so_keepalive=on;"
+      for (k = 1; k <= address_count; k++) print "  listen " address_list[k] ":" $2 " so_keepalive=on;"
       if ($3 !~ /^[0-9.]+$/ && resolvers != "") print "  resolver " resolvers " valid=30s ipv6=off;"
       if (proxy_protocol == "true") print "  proxy_protocol on;"
       print "  proxy_pass " $3 ":$server_port;"
@@ -180,9 +202,9 @@ sync_devices() {
   last_error=""
   previous="$(cat "$AUTO_CONF" 2> /dev/null)"
   # AUTO_CONF has the servers nginx runs: its devices keep their ports, the ports of other programs are not taken
-  report="$(relay_devices "$relay_first" "$relay_last" "$reserved_ports" "$(ports_of other 2> /dev/null)" \
-    "$(relayed_of <<< "$previous")" <<< "$devices")"
-  conf="$(servers_of "$resolvers" "$proxy_protocol" <<< "$report")"
+  report="$(relay_devices "$relay_first" "$relay_last" "$reserved_ports" \
+    "$(ports_of other "$relay_addresses" 2> /dev/null)" "$(relayed_of <<< "$previous")" <<< "$devices")"
+  conf="$(servers_of "$resolvers" "$proxy_protocol" "$relay_addresses" <<< "$report")"
   if [[ "$conf" != "$previous" ]]; then
     printf '%s\n' "$conf" > "$AUTO_CONF"
     if ! nginx -t -q 2> /dev/null; then
@@ -250,6 +272,14 @@ main() {
   else
     log "ERROR" "ADB_RELAY_PORTS '${ADB_RELAY_PORTS}' is not <first>-<last> of the ports 1024-65535 (e.g. 7400-7999, the range opened in the firewall): no device of STF is relayed (README.md#remote-debug-through-the-adb-relay)."
   fi
+  # the addresses of the server the relay listens on, every one when empty: an invalid value relays nothing, it would
+  # listen where it was not meant to
+  if ! relay_addresses="$(listen_addresses "${ADB_RELAY_ADDRESSES:-}")"; then
+    relay_addresses=""
+    relay_first=""
+    relay_last=""
+    log "ERROR" "ADB_RELAY_ADDRESSES '${ADB_RELAY_ADDRESSES}' is not a list of IPv4 addresses of this server (e.g. 192.0.2.10,198.51.100.10, empty for every address): no device of STF is relayed (README.md#remote-debug-through-the-adb-relay)."
+  fi
   # the address of the client for the allowlist of the remote debug of the node (STF_CONNECT_PROXY_FROM of the node): on
   # unless it is false, a node that does not expect the header refuses the connection
   proxy_protocol="true"
@@ -265,7 +295,7 @@ main() {
   resolvers="$(awk '$1 == "nameserver" { printf "%s%s", sep, ($2 ~ /:/ ? "[" $2 "]" : $2); sep = " " }' /etc/resolv.conf)"
   last_error=""
   last_report="none"
-  log "INFO" "Relays the remote debug ports of the Android devices of the nodes of STF (${stf_api}) in ADB_RELAY_PORTS '${ADB_RELAY_PORTS:-any}', read every ${interval} seconds, the PROXY protocol header to the nodes: ${proxy_protocol}."
+  log "INFO" "Relays the remote debug ports of the Android devices of the nodes of STF (${stf_api}) in ADB_RELAY_PORTS '${ADB_RELAY_PORTS:-any}' on ${relay_addresses:-every address of the server}, read every ${interval} seconds, the PROXY protocol header to the nodes: ${proxy_protocol}."
 
   mkdir -p "$(dirname "$AUTO_CONF")"
   : > "$AUTO_CONF"

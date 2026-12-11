@@ -737,6 +737,14 @@ for value in 7400 80-90 7799-7400 x; do
     "$(zbr "" start)"
 done
 relay_setting ADB_RELAY_PORTS ""
+for value in 0.0.0.0 192.0.2.256 relay.example.com 192.0.2.10/24; do
+  relay_setting ADB_RELAY_ADDRESSES "192.0.2.10,${value}"
+  check_contains "ADB_RELAY_ADDRESSES '192.0.2.10,${value}' is reported" \
+    "ADB_RELAY_ADDRESSES of .env '192.0.2.10,${value}' is not a list of IPv4 addresses of this server" "$(zbr "" start)"
+done
+relay_setting ADB_RELAY_ADDRESSES "192.0.2.10, 198.51.100.10"
+check_not_contains "valid ADB_RELAY_ADDRESSES are not reported" "ADB_RELAY_ADDRESSES" "$(zbr "" start)"
+relay_setting ADB_RELAY_ADDRESSES ""
 relay_setting ADB_RELAY_SYNC_SECONDS 0
 check_contains "an invalid ADB_RELAY_SYNC_SECONDS is reported" \
   "ADB_RELAY_SYNC_SECONDS of .env '0' is not a number of seconds: adb-relay reads the devices every 300 seconds." "$(zbr "" start)"
@@ -769,7 +777,9 @@ check "ADB_RELAY=false empties the token file" "" "$(cat "$token_file")"
 if docker compose version > /dev/null 2>&1; then
   relay_setting ADB_RELAY true
   relay_setting ADB_RELAY_PORTS 7400-7799
+  relay_setting ADB_RELAY_ADDRESSES 192.0.2.10
   check "docker compose passes the settings of the auto mode to adb-relay" "ADB_RELAY: \"true\"
+ADB_RELAY_ADDRESSES: 192.0.2.10
 ADB_RELAY_PORTS: 7400-7799
 ADB_RELAY_PROXY_PROTOCOL: \"true\"
 ADB_RELAY_SYNC_SECONDS: \"30\"" \
@@ -777,6 +787,7 @@ ADB_RELAY_SYNC_SECONDS: \"30\"" \
       sed -n '/^  adb-relay:/,/^  [a-z]/p' | grep -E '^      ADB_RELAY' | sed 's/^ *//')"
   relay_setting ADB_RELAY false
   relay_setting ADB_RELAY_PORTS ""
+  relay_setting ADB_RELAY_ADDRESSES ""
 else
   skip_check "docker compose passes the settings of the auto mode to adb-relay" "requires docker compose"
 fi
