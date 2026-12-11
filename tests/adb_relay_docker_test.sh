@@ -8,7 +8,7 @@ source "$(dirname "$0")/lib.sh"
 require_cmd docker
 docker info > /dev/null 2>&1 || skip "requires a running docker"
 docker compose version > /dev/null 2>&1 || skip "requires docker compose"
-if [[ -n "$(docker ps -aq --filter name='^/(adb-relay|adb-relay-test-api|adb-relay-test-host)$')" ]]; then
+if [[ -n "$(docker ps -aq --filter name='^/(adb-relay|adb-relay-test-api|adb-relay-test-host|adb-relay-test-other)$')" ]]; then
   skip "the containers of adb-relay exist on this machine"
 fi
 
@@ -25,7 +25,7 @@ docker network inspect infra > /dev/null 2>&1 || network_created=1
 # the EXIT trap of tests/lib.sh runs it
 # shellcheck disable=SC2329
 cleanup() {
-  docker rm -f adb-relay-test-api adb-relay-test-host adb-relay-test-client > /dev/null 2>&1
+  docker rm -f adb-relay-test-api adb-relay-test-host adb-relay-test-client adb-relay-test-other > /dev/null 2>&1
   if [[ -f "${MCLOUD}/.env" ]]; then
     (cd "$MCLOUD" && docker compose --profile adb-relay down > /dev/null 2>&1)
   fi
@@ -190,6 +190,38 @@ run_check "adb-relay is healthy without the auto mode" wait_for 60 \
 check_contains "no device of STF without the auto mode" "Connection refused" "$(talk 17401 hi)"
 check_contains "the log says so" "ADB_RELAY is 'false', not true: no device is relayed." "$(docker logs adb-relay 2>&1)"
 check_not_contains "no sync without the auto mode" "Android devices of the nodes" "$(docker logs adb-relay 2>&1)"
+
+section "the addresses of ADB_RELAY_ADDRESSES"
+# another program of the server on the port of a device at another address of the server, like the published port of a
+# device of a node on the server itself (README.md#devices-on-the-mcloud-server)
+other_address="$(docker run --rm --network host "$NGINX" hostname -I 2> /dev/null | tr ' ' '\n' |
+  grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -1)"
+if [[ -z "$other_address" ]]; then
+  skip_check "the relay on its addresses only" "the network of the host has no IPv4 address but the loopback"
+else
+  # shellcheck disable=SC2016 # a perl program
+  run_check "another program on ${other_address}:17401" docker run -d --name adb-relay-test-other --network host "$NGINX" \
+    perl -MIO::Socket::INET -e '
+      my $server = IO::Socket::INET->new(LocalAddr => $ARGV[0], LocalPort => 17401, Listen => 5, ReuseAddr => 1) or die $!;
+      while (my $client = $server->accept) { print $client "other\n"; close $client }' "$other_address"
+  devices "old:${host}:17401"
+  sed -i.orig -e "s|^ADB_RELAY=.*|ADB_RELAY=true|" "${MCLOUD}/.env"
+  run_check "adb-relay on every address" bash -c "cd '${MCLOUD}' && docker compose --profile adb-relay up -d adb-relay"
+  run_check "adb-relay reads the devices on every address" wait_for 60 relay_log_has "Android devices of the nodes relayed: 0."
+  check_contains "on every address the port of the other program is skipped" \
+    "Skips the remote debug port 17401 of the device old of the node lab-1 (${host}): the port is in use by another program of this server." \
+    "$(docker logs adb-relay 2>&1)"
+  sed -i.orig -e "s|^ADB_RELAY_ADDRESSES=.*|ADB_RELAY_ADDRESSES=127.0.0.1|" "${MCLOUD}/.env"
+  run_check "adb-relay on 127.0.0.1 only" bash -c "cd '${MCLOUD}' && docker compose --profile adb-relay up -d adb-relay"
+  run_check "adb-relay relays the port on its address" wait_for 60 relay_log_has \
+    "Relays the remote debug port 17401 of the device old of the node lab-1 to ${host}:17401."
+  check_contains "the log names the addresses" "on 127.0.0.1, read every 2 seconds" "$(docker logs adb-relay 2>&1)"
+  check "the relay on its address" "17401 hi" "$(talk 17401 hi)"
+  check "the other program keeps its address" "other" "$(docker run --rm --network host "$NGINX" bash -c \
+    "exec 3<> /dev/tcp/${other_address}/17401 && timeout 5 head -1 <&3" 2>&1)"
+  docker rm -f adb-relay-test-other > /dev/null 2>&1
+  sed -i.orig -e "s|^ADB_RELAY_ADDRESSES=.*|ADB_RELAY_ADDRESSES=|" "${MCLOUD}/.env"
+fi
 
 section "adb-relay.sh in the image"
 run_check "the tests of adb-relay.sh with the bash and the mawk of the image" \

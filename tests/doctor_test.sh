@@ -287,6 +287,19 @@ set_value .env ADB_RELAY_PORTS 7400-7999
 zbr doctor
 check_contains "adb-relay with ADB_RELAY_PORTS" "adb-relay relays the remote debug ports 7400-7999" "$OUT"
 check_not_contains "adb-relay with ADB_RELAY_PORTS passes" "without a valid ADB_RELAY_PORTS" "$OUT"
+check_not_contains "adb-relay on every address by default" "ADB_RELAY_ADDRESSES" "$OUT"
+set_value .env ADB_RELAY_ADDRESSES 10.0.0.5
+zbr doctor
+check_contains "adb-relay on an address of this server" "adb-relay listens on 10.0.0.5 only" "$OUT"
+set_value .env ADB_RELAY_ADDRESSES 10.0.0.5,192.0.2.9
+zbr doctor
+check_contains "adb-relay on an address of another host fails" \
+  "ADB_RELAY_ADDRESSES of .env has 192.0.2.9, not an address of this server: adb-relay can't listen there." "$OUT"
+set_value .env ADB_RELAY_ADDRESSES 0.0.0.0
+zbr doctor
+check_contains "an invalid ADB_RELAY_ADDRESSES fails" \
+  "ADB_RELAY_ADDRESSES of .env '0.0.0.0' is not a list of IPv4 addresses: adb-relay relays no device." "$OUT"
+set_value .env ADB_RELAY_ADDRESSES ""
 healthy
 chmod 644 "${MCLOUD}/variables.env"
 zbr doctor

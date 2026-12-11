@@ -1621,6 +1621,7 @@ valid_host() {
 check_adb_relay_auto() {
   local auto
   local ports
+  local addresses
   local seconds
   local proxy_protocol
   adb_relay=""
@@ -1641,6 +1642,10 @@ check_adb_relay_auto() {
     echo_warning "ADB_RELAY_PORTS of .env is empty: adb-relay relays no device of STF. Set the range of the remote debug ports opened in the firewall (e.g. ADB_RELAY_PORTS=7400-7999) and run ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)."
   elif ! valid_port_range "$ports"; then
     echo_warning "ADB_RELAY_PORTS of .env '${ports}' is not <first>-<last> of the ports 1024-65535: adb-relay relays no device of STF."
+  fi
+  addresses="$(sed -n 's/^ADB_RELAY_ADDRESSES=//p' .env)"
+  if ! valid_relay_addresses "$addresses"; then
+    echo_warning "ADB_RELAY_ADDRESSES of .env '${addresses}' is not a list of IPv4 addresses of this server (e.g. 192.0.2.10, empty for every address): adb-relay relays no device of STF."
   fi
   seconds="$(sed -n 's/^ADB_RELAY_SYNC_SECONDS=//p' .env)"
   if [[ -n "$seconds" && ! "$seconds" =~ ^[1-9][0-9]*$ ]]; then
@@ -1829,6 +1834,22 @@ valid_port_range() {
   first=$((10#${BASH_REMATCH[1]}))
   last=$((10#${BASH_REMATCH[2]}))
   ((first >= 1024 && last <= 65535 && first <= last))
+}
+
+# valid_relay_addresses <addresses>: succeeds for ADB_RELAY_ADDRESSES of .env, IPv4 addresses separated by commas or
+# spaces (not 0.0.0.0, every address is the empty value), or empty
+valid_relay_addresses() {
+  local entries=()
+  local entry
+  local octets=()
+  IFS=', ' read -r -a entries <<< "$1"
+  for entry in "${entries[@]+"${entries[@]}"}"; do
+    [[ -n "$entry" ]] || continue
+    [[ "$entry" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    IFS='.' read -r -a octets <<< "$entry"
+    ((10#${octets[0]} <= 255 && 10#${octets[1]} <= 255 && 10#${octets[2]} <= 255 && 10#${octets[3]} <= 255)) || return 1
+    ((10#${octets[0]} + 10#${octets[1]} + 10#${octets[2]} + 10#${octets[3]} > 0)) || return 1
+  done
 }
 
 # set_sign_in <url> [zebrunner]: asks the sign-in of STF of the interactive setup and its settings (README.md#sign-in),
