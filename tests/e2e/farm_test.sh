@@ -158,7 +158,8 @@ triproxy_logged() {
 }
 
 section "MCloud"
-# https with a self-signed certificate of the address of the machine: the node trusts its pin
+# https with a self-signed certificate of the address of the machine: the node trusts its pin, the STF units (the
+# storage plugins fetch the files from STF_URL) the certificate itself (README.md#https)
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=${HOST_IP}" -addext "subjectAltName=IP:${HOST_IP}" \
   -keyout "${MCLOUD}/configuration/stf-proxy/ssl/ssl.key" -out "${MCLOUD}/configuration/stf-proxy/ssl/ssl.crt" > /dev/null 2>&1
 # the answers: protocol, host, port, confirmation, admin name and email, confirmation, sign-in, no start
@@ -166,8 +167,6 @@ printf 'https\n%s\n443\ny\nadmin\nadmin@zebrunner.com\ny\nmock\nn\n' "$HOST_IP" 
 check "setup" "0" "$?"
 # the node is on this machine: the ports of MCloud on its address, the host of the join string
 sed -i.bak "s/^AGENTS_ADDRESS=.*/AGENTS_ADDRESS=${HOST_IP}/" "${MCLOUD}/.env"
-# the storage plugins of STF fetch the files from STF_URL: the self-signed certificate of this run is not trusted there
-echo "NODE_TLS_REJECT_UNAUTHORIZED=0" >> "${MCLOUD}/variables.env"
 run_check "start" mcloud start
 SIGN_IN="$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_BASIC_AUTH_USERNAME):$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_BASIC_AUTH_PASSWORD)"
 ADMIN_SIGN_IN="$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_ADMIN_BASIC_AUTH_USERNAME):$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_ADMIN_BASIC_AUTH_PASSWORD)"

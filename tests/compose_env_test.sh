@@ -93,4 +93,38 @@ check "the settings of variables.env reach the units" "MCloud" \
 import json, sys
 print(json.load(sys.stdin)["services"]["stf-migrate"]["environment"]["STF_ROOT_GROUP_NAME"])')"
 
+section "the CA of a certificate of no public CA"
+# trusted <service filter>: "<service> <its variables of the CA>" per service of the CA of STF_URL_CA_FILE (README.md#https),
+# with the folder configuration/ca read only at /etc/mcloud/ca
+trusted() {
+  (cd "$DIR" && docker compose --profile adb-relay --profile mdm --profile wireguard --profile acme config --format json) |
+    python3 -c '
+import json, sys
+for name, service in sorted(json.load(sys.stdin)["services"].items()):
+    env = service.get("environment") or {}
+    got = [key for key in ("NODE_EXTRA_CA_CERTS", "MDM_TLS_CA_FILE", "HMDM_TLS_CA_FILE") if env.get(key) == sys.argv[1]]
+    mounted = any(v.get("target") == "/etc/mcloud/ca" and v.get("source", "").endswith("/configuration/ca") and v.get("read_only")
+                  for v in service.get("volumes") or [])
+    if got or mounted:
+        print(name + " " + " ".join(got) + ("" if mounted else " (no folder)"))
+' "$1"
+}
+echo "STF_URL_CA_FILE=/etc/mcloud/ca/ca-0123456789ab.pem" >> "${DIR}/.env"
+expected="mcloud-mdm MDM_TLS_CA_FILE HMDM_TLS_CA_FILE"
+for service in $(cd "$DIR" && docker compose config --services | grep '^stf-' | grep -vx stf-proxy | sort); do
+  expected="${expected}
+${service} NODE_EXTRA_CA_CERTS"
+done
+check "every STF unit and mcloud-mdm get the CA and its folder, no other service" \
+  "$(LC_ALL=C sort <<< "$expected")" "$(trusted /etc/mcloud/ca/ca-0123456789ab.pem | LC_ALL=C sort)"
+sed -i.orig '/^STF_URL_CA_FILE=/d' "${DIR}/.env"
+check "no CA without STF_URL_CA_FILE" "" \
+  "$(cd "$DIR" && docker compose --profile mdm config --format json | python3 -c '
+import json, sys
+for name, service in sorted(json.load(sys.stdin)["services"].items()):
+    env = service.get("environment") or {}
+    for key in ("NODE_EXTRA_CA_CERTS", "MDM_TLS_CA_FILE", "HMDM_TLS_CA_FILE"):
+        if env.get(key):
+            print(name, key)')"
+
 finish

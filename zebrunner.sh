@@ -214,6 +214,8 @@ setup() {
   fi
   # NODES_HOST and the values of the WireGuard tunnel (its public key of variables.env)
   set_nodes_host
+  # the CA of a certificate of no public CA for the STF units and the MDM (README.md#https)
+  write_trust setup || abort_setup
   ui_ok ".env and variables.env are written"
 
   # a configuration of the previous setup changed by hand is kept aside: its changes are made again in the new one; the
@@ -318,6 +320,8 @@ shutdown() {
   rm -f configuration/adb-relay/stf-token
   rm -f "$WG_KEY_FILE" "$WG_TOKEN_FILE" "$WG_STF_API_ENV"
   rm -f grid.env configuration/stf-proxy/grid-auth.conf "$TRUSTED_PROXIES_CONF"
+  # the copy of the CA of the certificate; the certificate and its CA (ca.crt) are the ones of the user
+  rm -f "$TRUST_DIR"/ca-*.pem
   # the secrets of the MDM go with its volumes; the agent APK of configuration/mdm/android is kept
   rm -f "${MDM_PROXY_DIR}"/*.conf "$MDM_MQTT_CONF"
   rm -rf "$MDM_ENV_DIR"
@@ -374,6 +378,8 @@ start() {
   fi
   # AGENTS_ADDRESS, the settings of the WireGuard tunnel and of adb-relay of .env may have changed since the setup
   set_nodes_host
+  # the certificate of https may have changed since the setup: the CA the STF units and the MDM trust (README.md#https)
+  write_trust || return 1
   # GRID_AUTH_SECRET of variables.env and TRUSTED_PROXY_ADDRESSES of .env may have changed since the setup: a running
   # stf-proxy reads them again
   local reload_proxy=""
@@ -540,6 +546,12 @@ backup() {
   if [[ -f configuration/stf-proxy/ssl/ssl.key ]]; then
     cp configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/ssl/ssl.key.bak
   fi
+  # the CA of a certificate of a private CA (README.md#https)
+  if [[ -f "$TRUST_CA" ]]; then
+    cp "$TRUST_CA" "${TRUST_CA}.bak"
+  else
+    rm -f "${TRUST_CA}.bak"
+  fi
 
   # RethinkDB writes its files while it runs: the database and the STF units are stopped for the copy, the ones that
   # ran start again
@@ -686,6 +698,9 @@ restore() {
   fi
   if [[ -f configuration/stf-proxy/ssl/ssl.key.bak ]]; then
     cp configuration/stf-proxy/ssl/ssl.key.bak configuration/stf-proxy/ssl/ssl.key
+  fi
+  if [[ -f "${TRUST_CA}.bak" ]]; then
+    cp "${TRUST_CA}.bak" "$TRUST_CA"
   fi
 
   protect_files
@@ -1274,7 +1289,8 @@ protect_files() {
     configuration/stf-proxy/nginx.conf.sha256 configuration/stf-proxy/nginx.conf.sha256.bak \
     configuration/adb-relay/stf-token "$WG_KEY_FILE" "$WG_TOKEN_FILE" configuration/stf-proxy/ssl/ssl.crt \
     configuration/stf-proxy/ssl/ssl.crt.bak grid.env configuration/stf-proxy/grid-auth.conf \
-    configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/ssl/ssl.key.bak backup/rethinkdb.tar.gz \
+    configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/ssl/ssl.key.bak "$TRUST_CA" "${TRUST_CA}.bak" "$TRUST_DIR"/ca-*.pem \
+    backup/rethinkdb.tar.gz \
     "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}/server-mdm.conf" "${MDM_ENV_DIR}"/*.env "$ACME_ENV" "${ACME_ENV}.bak" \
     "${BACKUP_ENCRYPTED_DIR}"/*; do
     if [[ ! -f "$file" ]]; then
@@ -1463,7 +1479,7 @@ keep_env() {
       continue
     fi
     case "${line%%=*}" in
-    STF_URL | STF_PORT | NODES_HOST | NODES_ADDRESS | NODES_GRID_PORT | NODES_WG_ENDPOINT | NODES_WG_PUBLIC_KEY | NODES_WG_SERVER_ADDRESS | AUTH_SYSTEM | AUTH_URL | TAG_* | AGENT_HOSTS | ADB_RELAY_HOSTS | STF_HOST | RETHINKDB_ADDRESS) ;;
+    STF_URL | STF_PORT | STF_URL_CA_FILE | NODES_HOST | NODES_ADDRESS | NODES_GRID_PORT | NODES_WG_ENDPOINT | NODES_WG_PUBLIC_KEY | NODES_WG_SERVER_ADDRESS | AUTH_SYSTEM | AUTH_URL | TAG_* | AGENT_HOSTS | ADB_RELAY_HOSTS | STF_HOST | RETHINKDB_ADDRESS) ;;
     *)
       set_line .env "$line"
       ;;
@@ -2361,6 +2377,8 @@ source patch/wireguard.sh
 source configuration/acme/domains.sh
 # shellcheck source=patch/acme.sh
 source patch/acme.sh
+# shellcheck source=patch/trust.sh
+source patch/trust.sh
 # shellcheck source=patch/backup.sh
 source patch/backup.sh
 
