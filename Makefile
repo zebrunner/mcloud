@@ -40,5 +40,5 @@ test: ## every tests/*_test.sh but DOCKER_TESTS: zebrunner.sh with a docker stub
 docker: ## DOCKER_TESTS: the services are started and checked; TAG_STF, TAG_SELENIUM_HUB override the image tags
 	@status=0; for t in $(DOCKER_TESTS); do $$t || status=1; done; exit $$status
 
-attest-macos: ## the macOS tests of CI on this Mac for the pushed HEAD (make lint test), then the commit status tests (macos-local) for CI
+attest-macos: ## the macOS tests of CI on this Mac (make lint test) of the pushed HEAD, PR=<number> or REF=<ref>, then the commit status tests (macos-local) for CI
 	tests/attest-macos.sh
