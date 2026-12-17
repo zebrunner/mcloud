@@ -67,9 +67,9 @@ grep -q 'name="secure.enrollment" value="1"' "${context}/ROOT.xml.new" || {
 # fail closed: no context with the default admin password of the broker
 grep -q "name=\"mqtt.auth\" value=\"1\"/><Parameter name=\"mqtt.admin.password\" value=\"${HMDM_MQTT_ADMIN_PASSWORD}\"" \
   "${context}/ROOT.xml.new" || {
-  echo "hmdm-entrypoint: mqtt.auth is not in ${template}, the MQTT broker would keep its default admin password" >&2
-  exit 1
-}
+    echo "hmdm-entrypoint: mqtt.auth is not in ${template}, the MQTT broker would keep its default admin password" >&2
+    exit 1
+  }
 mv "${context}/ROOT.xml.new" "${context}/ROOT.xml"
 
 # sum_of <file name>: its SHA-256 in $sums
