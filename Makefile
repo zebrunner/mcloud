@@ -26,7 +26,7 @@ $(VENV)/.installed: tests/requirements-lint.txt
 DOCKER_TESTS := tests/compose_test.sh tests/adb_relay_docker_test.sh tests/stf_proxy_docker_test.sh tests/mdm_proxy_docker_test.sh \
   tests/wireguard_docker_test.sh tests/acme_docker_test.sh tests/backup_docker_test.sh
 
-.PHONY: help check lint test docker
+.PHONY: help check lint test docker attest-macos
 
 check: ## everything below, as CI runs it; every step runs, the failed ones fail the target
 	@status=0; for target in lint test docker; do $(MAKE) --no-print-directory $$target || status=1; done; exit $$status
@@ -39,3 +39,6 @@ test: ## every tests/*_test.sh but DOCKER_TESTS: zebrunner.sh with a docker stub
 
 docker: ## DOCKER_TESTS: the services are started and checked; TAG_STF, TAG_SELENIUM_HUB override the image tags
 	@status=0; for t in $(DOCKER_TESTS); do $$t || status=1; done; exit $$status
+
+attest-macos: ## the macOS tests of CI on this Mac for the pushed HEAD (make lint test), then the commit status tests (macos-local) for CI
+	tests/attest-macos.sh

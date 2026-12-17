@@ -926,7 +926,7 @@ nodes_list() {
   fi
   while read -r line; do
     columns=("$(json_value label <<< "$line")" "$(json_value address <<< "$line")" "$(json_value status <<< "$line")"
-    "$(json_time lastSeenAt <<< "$line")" "$(json_time createdAt <<< "$line")" "$(json_value publicKey <<< "$line" | cut -c 1-16)...")
+      "$(json_time lastSeenAt <<< "$line")" "$(json_time createdAt <<< "$line")" "$(json_value publicKey <<< "$line" | cut -c 1-16)...")
     if [[ -n "$wireguard" ]]; then
       printf '%-20s %-24s %-8s %-20s %-20s %-20s %s\n' "${columns[@]}" \
         "$([[ -n "$(json_value wgPublicKey <<< "$line")" ]] && echo yes || echo no)"

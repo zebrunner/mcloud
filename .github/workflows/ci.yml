@@ -28,14 +28,28 @@ jobs:
     secrets:
       patterns: ${{ secrets.MCLOUD_PRIVATE_PATTERNS }}
 
+  # the macOS tests of the commit attested on the Mac of a maintainer (make attest-macos) replace the macOS runner, which
+  # GitHub often does not give in time (README.md#the-macos-tests of mcloud-conventions)
+  macos-gate:
+    permissions:
+      contents: read
+      statuses: read
+    uses: zebrunner/mcloud-conventions/.github/workflows/macos-gate.yml@v1
+    secrets:
+      attesters: ${{ secrets.MCLOUD_MACOS_ATTESTERS }}
+
   # the OS of the tests: zebrunner.sh runs on Linux and macOS servers; a macOS runner waits ~10 minutes for a 1 minute
   # job, so a pull request runs on macOS only when it changes a file of `make test` (the scripts, their settings and
   # tests, this workflow); the pushes and the manual runs always do
   changes:
+    needs: macos-gate
+    # an error of the gate leaves the macOS runner in
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       os: ${{ steps.os.outputs.os }}
+      macos: ${{ steps.os.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,9 +58,13 @@ jobs:
         id: os
         env:
           EVENT: ${{ github.event_name }}
+          ATTESTED: ${{ needs.macos-gate.outputs.attested }}
         run: |
           macos=true
-          if [[ "$EVENT" == pull_request ]]; then
+          if [[ "$ATTESTED" == true ]]; then
+            macos=false
+            echo "::notice::the macOS tests of this commit are attested on a Mac (make attest-macos): the tests run on Linux only"
+          elif [[ "$EVENT" == pull_request ]]; then
             # the checkout is the merge commit of the pull request, its first parent the base branch
             files="$(git diff --name-only HEAD^1 HEAD)"
             # the files of `make test`: zebrunner.sh, what it sources and reads, the scripts of configuration and patch,
@@ -60,6 +78,7 @@ jobs:
               echo "::notice::no file of make test changed: the tests run on Linux only"
             fi
           fi
+          echo "macos=${macos}" >> "$GITHUB_OUTPUT"
           if [[ "$macos" == true ]]; then
             echo 'os=["ubuntu-latest", "macos-latest"]' >> "$GITHUB_OUTPUT"
           else
@@ -68,11 +87,16 @@ jobs:
 
   tests:
     needs: changes
+    # changes runs after an error of macos-gate too
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
+    # the verdict of the macOS runner for the job macos
+    outputs:
+      macos: ${{ steps.macos.outputs.result }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -95,6 +119,11 @@ jobs:
         with:
           name: junit-${{ matrix.os }}
           path: ${{ runner.temp }}/junit/
+      # every step of the macOS runner before passed
+      - name: The macOS tests passed
+        id: macos
+        if: runner.os == 'macOS'
+        run: echo "result=success" >> "$GITHUB_OUTPUT"
 
   docker:
     runs-on: ubuntu-latest
@@ -127,9 +156,39 @@ jobs:
           name: junit-docker
           path: ${{ runner.temp }}/junit/
 
+  # the verdict of macOS for the release: the tests are attested on a Mac, not needed (a pull request without a file of
+  # the macOS tests) or passed on the macOS runner
+  macos:
+    needs: [macos-gate, changes, tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The macOS tests passed
+        env:
+          ATTESTED: ${{ needs.macos-gate.outputs.attested }}
+          CHANGES: ${{ needs.changes.result }}
+          MACOS: ${{ needs.changes.outputs.macos }}
+          RUNNER: ${{ needs.tests.outputs.macos }}
+        run: |
+          if [[ "$ATTESTED" == true ]]; then
+            echo "::notice::the macOS tests of this commit are attested on a Mac (make attest-macos)"
+          elif [[ "$CHANGES" != success ]]; then
+            echo "::error::the job changes did not pass: the macOS tests are unknown"
+            exit 1
+          elif [[ "$MACOS" != true ]]; then
+            echo "::notice::no file of the macOS tests changed: no macOS tests are needed"
+          elif [[ "$RUNNER" == success ]]; then
+            echo "the macOS tests passed on the macOS runner"
+          else
+            # Re-run all jobs: Re-run failed jobs keeps the result of macos-gate (README.md#the-macos-tests of mcloud-conventions)
+            echo "::error::tests (macos-latest) did not pass (a failure, a cancel or no runner): make attest-macos, then Re-run all jobs"
+            exit 1
+          fi
+
   # the GitHub release of a tag after all the checks and the image (CONVENTIONS.md#versions)
   release:
-    needs: [lint, private-values, tests, docker]
+    needs: [lint, private-values, tests, macos, docker]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
