@@ -93,6 +93,13 @@ status_is() {
   [[ "$(docker exec acme cat /run/acme-status 2> /dev/null)" == "$1"* ]]
 }
 
+# validity_of_ca: the validity of the certificates of the CA that acme writes after a new certificate is 89 or 90 days
+# (the whole days of -checkend by the second of the check); acme truncates the file before it counts the days
+# shellcheck disable=SC2329 # called through wait_for
+validity_of_ca() {
+  docker exec acme cat /data/validity-days 2> /dev/null | grep -qxE '89|90'
+}
+
 # log_has <container> <text>: the log of the container has the text
 # shellcheck disable=SC2329 # called through wait_for
 log_has() {
@@ -215,8 +222,7 @@ check "the renewal keeps the key" "$key" "$(openssl pkey -pubout -in "${SSL}/ssl
 run_check "the renewal says so" wait_for 30 log_has acme "The new certificate keeps the key of ssl.key."
 run_check "a valid certificate is kept" wait_for 30 log_has acme "The certificate of mcloud.test is valid until"
 second="$(serial "${SSL}/ssl.crt")"
-# the whole days of -checkend: 89 or 90 by the second of the check
-check "the validity of the certificates of the CA" "yes" "$(docker exec acme cat /data/validity-days | grep -qxE '89|90' && echo yes)"
+run_check "the validity of the certificates of the CA" wait_for 30 validity_of_ca
 run_check "nginx serves the new certificate without a restart" wait_for 30 serves 18443 "$second"
 run_check "nginx tells about its reload" wait_for 10 log_has acme-test-nginx "nginx is reloaded"
 check "nginx without ACME keeps the certificate it read" "$first" "$(served 18444)"
