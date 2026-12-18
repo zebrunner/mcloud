@@ -28,6 +28,8 @@ Feel free to support the development with a [**donation**](https://www.paypal.co
 - a certificate of the host for https (`configuration/stf-proxy/ssl`, see [https](#https)): the nodes are enrolled over https only
 - the optional [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes): a Linux server with the `wireguard` module of its kernel (Linux 5.6+, the docker host itself, not the VM of Docker Desktop)
 
+The recommendations for the server on AWS, a dedicated server and a server with a node on the same host: [Hardware of MCloud](docs/hardware.md#server).
+
 ### Installation
 
 The folder of MCloud holds its settings, its secrets and its backups (`backup/`): a folder of its own, not the home folder of a person. A recommendation for a new server, not a requirement (a folder in use stays where it is):
@@ -542,6 +544,8 @@ https://<user>:<token>@<host>:<port>/mcloud/wd/hub
 ## Nodes
 
 A node is a host of [mcloud-agent](https://github.com/zebrunner/mcloud-agent) with its devices. The admin invites a node by its label and its address, the node joins with the invite and gets an identity of its own: its CURVE key for ZeroMQ and its token for the grid and the storage, kept by STF in its registry of the nodes. The devices of a node are bound to it, the screens and the remote debug of them go to its registered address only, and a node is revoked alone.
+
+The recommendations for the hardware of a node (CPU, memory, storage, USB, hubs, remote management): [Hardware of MCloud](docs/hardware.md#nodes).
 
 ### Enrollment
 
