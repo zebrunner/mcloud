@@ -543,6 +543,8 @@ https://<user>:<token>@<host>:<port>/mcloud/wd/hub
 
 A node is a host of [mcloud-agent](https://github.com/zebrunner/mcloud-agent) with its devices. The admin invites a node by its label and its address, the node joins with the invite and gets an identity of its own: its CURVE key for ZeroMQ and its token for the grid and the storage, kept by STF in its registry of the nodes. The devices of a node are bound to it, the screens and the remote debug of them go to its registered address only, and a node is revoked alone.
 
+The recommendations for the hardware of a node (CPU, memory, storage, USB, hubs, remote management): [Hardware of the nodes](docs/node-hardware.md).
+
 ### Enrollment
 
 The server needs https with the certificate of the host ([https](#https)), the services running, `STF_TOKEN` of `variables.env` of an admin of STF and `AGENTS_ADDRESS` of `.env` the nodes reach ([Run](#run)), or the [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes): then the address of `node-invite` is optional, the next free address of `NODES_WG_NETWORK`.
