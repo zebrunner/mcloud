@@ -16,7 +16,8 @@ copy_repo "$MCLOUD"
 # mdm-logs and mdm-logs-recent (docker logs of mcloud-mdm, with --since), mdm-agents and mdm-agents.status (docker
 # exec mcloud-mdm -android-agents; none: an mcloud-mdm without the flag); ip:
 # ip-wireguard (the interface of the tunnel); curl: user.json and user.status (GET /api/v1/user), nodes.json and
-# nodes.status, devices.json, grid.status (the grid on 4446), url.status (STF_URL), closed-ports (one per line: a port
+# nodes.status, devices.json, grid.status (the grid on 4446), grid-tls.status (the grid of the nodes on STF_PORT),
+# url.status (STF_URL), closed-ports (one per line: a port
 # closed on every address or <address>:<port>)
 # shellcheck disable=SC2016 # the stub bodies are expanded when the stubs run
 stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
@@ -62,6 +63,7 @@ case "$url" in
   */api/v1/nodes) cat "${STUB_DIR}/nodes.json" 2> /dev/null; printf "\n%s" "$(cat "${STUB_DIR}/nodes.status")" ;;
   */api/v1/devices*) cat "${STUB_DIR}/devices.json" 2> /dev/null; printf "\n200" ;;
   *:4446/grid/api/proxy*) cat "${STUB_DIR}/grid.status" ;;
+  */grid/api/proxy*) cat "${STUB_DIR}/grid-tls.status" ;;
   telnet://*)
     port="${url##*:}"
     if grep -qx -e "$port" -e "${url#telnet://}" "${STUB_DIR}/closed-ports" 2> /dev/null; then echo 0.000000; else echo 0.000120; fi ;;
@@ -115,6 +117,7 @@ healthy() {
   echo 200 > "${WORK}/nodes.status"
   echo '{"success":true,"devices":[{"serial":"R1","platform":"Android","present":false,"node":"lab-1","screenPort":7400,"connectPort":7401}]}' > "${WORK}/devices.json"
   echo 200 > "${WORK}/grid.status"
+  echo 200 > "${WORK}/grid-tls.status"
   echo 302 > "${WORK}/url.status"
   cp "${REPO}/.env.original" "${MCLOUD}/.env"
   cp "${REPO}/variables.env.original" "${MCLOUD}/variables.env"
@@ -171,6 +174,7 @@ for line in "Docker 29.1.0" "docker compose 2.29.7" "The disk of docker (/var/li
   "The certificate is valid until" "The certificate is self-signed" "The STF units and the MDM trust the self-signed certificate" \
   "The 6 services run" \
   "STF_TOKEN is an access token of the admin admin@zebrunner.com" "The grid answers on 10.0.0.5:4446" \
+  "The nodes register over STF_URL on STF_PORT (/grid/register, /grid/api/proxy)" \
   "STF_URL https://mcloud.example.com answers from this server (HTTP 302)" \
   "The ports of the nodes listen on 10.0.0.5: 4446, 7250, 7270" \
   "Node lab-1 (10.0.0.7, last seen 2026-11-24T10:00:00): ./zebrunner.sh nodes check lab-1 passes"; do
@@ -557,6 +561,12 @@ healthy
 echo 000 > "${WORK}/grid.status"
 zbr doctor
 check_contains "a grid that does not answer fails" "The grid does not answer on 10.0.0.5:4446 (HTTP 000)" "$OUT"
+healthy
+echo 404 > "${WORK}/grid-tls.status"
+zbr doctor
+check_contains "without the tunnel a grid of the nodes closed on STF_PORT fails" \
+  "The grid of the nodes does not answer on STF_PORT (HTTP 404): the nodes can't register Appium over STF_URL." "$OUT"
+check "a grid of the nodes closed on STF_PORT: the status" "1" "$STATUS"
 
 section "the ports"
 healthy
@@ -698,6 +708,7 @@ wireguard() {
   echo "5: mcloud    inet 10.234.0.1/24 scope global mcloud" > "${WORK}/ip-wireguard"
   echo "{\"success\":true,\"nodes\":[{\"label\":\"lab-1\",\"address\":\"10.234.0.2\",\"status\":\"active\",\"lastSeenAt\":\"2026-11-24T10:00:00.000Z\",\"createdAt\":\"2026-11-20T10:00:00.000Z\",\"publicKey\":\"abcdef0123456789abcdef\",\"wgPublicKey\":\"${NODE_KEY}\",\"wireguard\":true}]}" > "${WORK}/nodes.json"
   printf '%s\t%s\n' "$NODE_KEY" "$(($(date +%s) - 30))" > "${WORK}/handshakes"
+  echo 404 > "${WORK}/grid-tls.status"
 }
 wireguard
 zbr doctor
@@ -705,7 +716,7 @@ check "a healthy server with the tunnel passes" "0" "$STATUS"
 for line in "NODES_WG_NETWORK 10.234.0.0/24, the server is 10.234.0.1, its UDP endpoint mcloud.example.com:51820" \
   "The interface mcloud of the server has 10.234.0.1" "The 7 services run" "The grid answers on 10.234.0.1:4446" \
   "The ports of the nodes listen on 10.234.0.1: 4446, 7250, 7270" "The ports of the nodes are published on 127.0.0.1: 4446, 7250, 7270" \
-  "The secrets of variables.env are set" \
+  "The secrets of variables.env are set" "The grid of the nodes is closed on STF_PORT: every node registers through the WireGuard tunnel" \
   "Node lab-1 (10.234.0.2): the latest handshake of the tunnel"; do
   check_contains "ok with the tunnel: ${line}" "   ok   ${line}" "$OUT"
 done
@@ -716,6 +727,12 @@ check_contains "the handshakes are read from the service" "exec|wireguard|wg|sho
 check "doctor with the tunnel changes nothing" "" \
   "$(calls docker | grep -vE '^(version|compose|info|network\|inspect|ps|inspect|exec\|wireguard\|wg\|show)\|')"
 check_not_contains "the private key of the tunnel is not shown" "$WG_PRIVATE" "$OUT"
+echo 200 > "${WORK}/grid-tls.status"
+zbr doctor
+check_contains "with the tunnel a grid of the nodes open on STF_PORT is a warning" \
+  "The grid of the nodes answers on STF_PORT (/grid/register, /grid/api/proxy) although every node registers through the WireGuard tunnel." "$OUT"
+check "a grid of the nodes open on STF_PORT with the tunnel does not fail" "0" "$STATUS"
+echo 404 > "${WORK}/grid-tls.status"
 printf '%s\t%s\n' "$NODE_KEY" "$(($(date +%s) - 600))" > "${WORK}/handshakes"
 zbr doctor
 check_contains "an old handshake is a warning" "Node lab-1 (10.234.0.2): the latest handshake of the tunnel was" "$OUT"

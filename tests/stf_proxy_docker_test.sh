@@ -81,9 +81,14 @@ geo \$realip_remote_addr \$trusted_proxy {
   default 0;
   ${FRONT} 1;
 }" "$(grep -v '^#' "${MCLOUD}/configuration/stf-proxy/trusted-proxies.conf")"
+# shellcheck disable=SC2016 # the variables of nginx
+check "the setup without the WireGuard tunnel: the nodes register on STF_PORT" 'map "" $nodes_grid_tls {
+  default 1;
+}' "$(grep -v '^#' "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf")"
 proxy_volumes=(-v "${MCLOUD}/configuration/stf-proxy/nginx.conf:/etc/nginx/nginx.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/grid-auth.conf:/etc/nginx/grid-auth.conf:ro"
-  -v "${MCLOUD}/configuration/stf-proxy/trusted-proxies.conf:/etc/nginx/trusted-proxies.conf:ro")
+  -v "${MCLOUD}/configuration/stf-proxy/trusted-proxies.conf:/etc/nginx/trusted-proxies.conf:ro"
+  -v "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf:/etc/nginx/nodes-grid.conf:ro")
 run_check "nginx -t of the configuration of http" docker run --rm "${proxy_volumes[@]}" "$NGINX" nginx -t
 
 section "the stand-ins"
@@ -143,6 +148,7 @@ printf '%s\n' 'events {}' 'http {' '  server {' '    listen 3000;' \
   '    location / {' \
   '      default_type text/plain;' \
   '      if ($arg_id = "echo") { return 200 "node real=[$http_x_real_ip] for=[$http_x_forwarded_for]\n"; }' \
+  '      if ($arg_id = "hub-token") { return 200 "grid $request_method $uri hub-token=[$http_x_mcloud_hub_token]\n"; }' \
   '      if ($arg_id = "transport") { return 200 "grid $request_method $uri transport=[$http_x_mcloud_node_transport] real=[$http_x_real_ip] for=[$http_x_forwarded_for] auth=[$http_x_mcloud_auth]\n"; }' \
   '      return 200 "grid $request_method $request_uri upgrade=[$http_upgrade] connection=[$http_connection] agent=[$http_user_agent] auth=[$http_x_mcloud_auth] user=[$http_x_mcloud_user] admin=[$http_x_mcloud_admin] token=[$http_x_mcloud_token] authorization=[$http_authorization] cookie=[$http_cookie]\n";' \
   '    }' '  }' '}' > "${FAKE}/nginx.conf"
@@ -329,6 +335,30 @@ if curl --help all 2> /dev/null | grep -q -- --haproxy-clientip; then
 else
   skip_check "the registration through the relay of the tunnel is wireguard" "curl without --haproxy-clientip (8.2+)"
 fi
+for url in "$FRONT_URL" "$URL" http://127.0.0.1:18446; do
+  check "the check of a node at ${url} gives the grid the hub token of the node" "grid GET /grid/api/proxy hub-token=[mch1.token]" \
+    "$(curl -s --max-time 10 -H "X-MCloud-Hub-Token: mch1.token" "${url}/grid/api/proxy?id=hub-token")"
+done
+# the WireGuard tunnel of the nodes (NODES_WIREGUARD=true): every node registers through it, STF_PORT has no grid
+# shellcheck disable=SC2016 # the variables of nginx
+printf '%s\n' 'map "" $nodes_grid_tls { default 0; }' > "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf"
+run_check "stf-proxy reads the grid of the nodes of the WireGuard tunnel" docker exec stf-proxy-test nginx -s reload
+sleep 1
+for url in "$FRONT_URL" "$URL"; do
+  check "with the tunnel the registration on ${url} answers 404" "404" \
+    "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST --data '{}' "${url}/grid/register?id=transport")"
+  check "with the tunnel the check of a node on ${url} answers 404" "404" \
+    "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${url}/grid/api/proxy?id=transport")"
+done
+check "with the tunnel the port of the nodes still takes the registration" \
+  "grid POST /grid/register transport=[plain] real=[${peer}] for=[${peer}] auth=[]" \
+  "$(curl -s --max-time 10 -X POST --data '{}' 'http://127.0.0.1:18446/grid/register?id=transport')"
+# shellcheck disable=SC2016
+printf '%s\n' 'map "" $nodes_grid_tls { default 1; }' > "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf"
+run_check "stf-proxy without the tunnel again" docker exec stf-proxy-test nginx -s reload
+sleep 1
+check "without the tunnel the check on the server of STF_URL goes to the grid again" \
+  "grid GET /grid/api/proxy hub-token=[]" "$(curl -s --max-time 10 "${FRONT_URL}/grid/api/proxy?id=hub-token")"
 
 section "internal routes of the registry"
 for path in /api/v1/zebrunner/nodes/keys /api/v1/zebrunner/nodes/token /API/V1/Zebrunner/Nodes/keys/ \

@@ -241,6 +241,7 @@ setup() {
   write_wireguard_files
   write_grid_env
   write_trusted_proxies
+  write_nodes_grid
   protect_files
 
   ui_section "Next steps" "3/3"
@@ -319,7 +320,7 @@ shutdown() {
   rm -f configuration/stf-proxy/nginx.conf configuration/stf-proxy/nginx.conf.previous configuration/stf-proxy/nginx.conf.sha256
   rm -f configuration/adb-relay/stf-token
   rm -f "$WG_KEY_FILE" "$WG_TOKEN_FILE" "$WG_STF_API_ENV"
-  rm -f grid.env configuration/stf-proxy/grid-auth.conf "$TRUSTED_PROXIES_CONF"
+  rm -f grid.env configuration/stf-proxy/grid-auth.conf "$TRUSTED_PROXIES_CONF" "$NODES_GRID_CONF"
   # the copy of the CA of the certificate; the certificate and its CA (ca.crt) are the ones of the user
   rm -f "$TRUST_DIR"/ca-*.pem
   # the secrets of the MDM go with its volumes; the agent APK of configuration/mdm/android is kept
@@ -392,6 +393,13 @@ start() {
   if [[ "$trusted_proxies" != "$(cat "$TRUSTED_PROXIES_CONF" 2> /dev/null)" ]]; then
     reload_proxy=1
   fi
+  # NODES_WIREGUARD of .env may have changed since the setup: the grid of the nodes on STF_PORT
+  local nodes_grid
+  nodes_grid="$(cat "$NODES_GRID_CONF" 2> /dev/null)"
+  write_nodes_grid || return 1
+  if [[ "$nodes_grid" != "$(cat "$NODES_GRID_CONF" 2> /dev/null)" ]]; then
+    reload_proxy=1
+  fi
   check_htpasswd
   check_agents_address
   check_public_mock
@@ -406,11 +414,13 @@ start() {
     reload_proxy=1
   fi
   # the configuration of stf-proxy of an earlier setup has no includes of the locations of the MDM (needed with the MDM),
-  # of the trusted proxies (its X-Forwarded-* headers are the ones of the client) or, with the WireGuard tunnel, no
-  # listener of the relay of the grid of the nodes (NODES_GRID_PORT): the one the setup wrote is written again
+  # of the trusted proxies (its X-Forwarded-* headers are the ones of the client), of the grid of the nodes on STF_PORT
+  # (open with the WireGuard tunnel too) or, with the WireGuard tunnel, no listener of the relay of the grid of the nodes
+  # (NODES_GRID_PORT): the one the setup wrote is written again
   local no_mdm=""
   local no_trust=""
   local no_relay=""
+  local no_nodes_grid=""
   if [[ -n "$MDM_ON" ]] && ! grep -q 'include /etc/nginx/mdm/' configuration/stf-proxy/nginx.conf 2> /dev/null; then
     no_mdm=1
   fi
@@ -422,7 +432,11 @@ start() {
     ! grep -q 'listen 4447 proxy_protocol;' configuration/stf-proxy/nginx.conf; then
     no_relay=1
   fi
-  if [[ -n "${no_mdm}${no_trust}${no_relay}" ]]; then
+  if [[ -f configuration/stf-proxy/nginx.conf ]] &&
+    ! grep -q 'include /etc/nginx/nodes-grid.conf' configuration/stf-proxy/nginx.conf; then
+    no_nodes_grid=1
+  fi
+  if [[ -n "${no_mdm}${no_trust}${no_relay}${no_nodes_grid}" ]]; then
     if nginx_conf_generated; then
       local protocol=http
       if grep -q '^STF_URL=https://' .env; then
@@ -440,6 +454,9 @@ start() {
       fi
       if [[ -n "$no_trust" ]]; then
         echo_warning "configuration/stf-proxy/nginx.conf was changed by hand and is the one of an earlier MCloud: it passes the X-Forwarded-For and X-Forwarded-Proto of the clients on to STF. Run ./zebrunner.sh setup, it writes the new one and keeps this one as nginx.conf.previous (README.md#a-proxy-in-front-of-stf-proxy)."
+      fi
+      if [[ -n "$no_nodes_grid" ]] && wg_on; then
+        echo_warning "configuration/stf-proxy/nginx.conf was changed by hand and has no include of nodes-grid.conf: /grid/register and /grid/api/proxy stay open on STF_PORT although every node registers through the WireGuard tunnel. Run ./zebrunner.sh setup, it writes the new one and keeps this one as nginx.conf.previous (README.md#grid-of-the-nodes)."
       fi
     fi
   fi
@@ -1840,6 +1857,26 @@ write_trusted_proxies() {
   fi
 }
 
+# write_nodes_grid: configuration/stf-proxy/nodes-grid.conf of stf-proxy from NODES_WIREGUARD of .env: $nodes_grid_tls is
+# 1 when the nodes register over the TLS of STF_URL (/grid/register and /grid/api/proxy of STF_PORT), 0 with the WireGuard
+# tunnel, where every node registers through the tunnel and STF_PORT answers these paths 404 (README.md#grid-of-the-nodes)
+write_nodes_grid() {
+  local tls=1
+  if wg_on; then
+    tls=0
+  fi
+  if ! {
+    echo "# written by ./zebrunner.sh setup and start from NODES_WIREGUARD of .env: the grid of the nodes on STF_PORT, 0 with the"
+    echo "# WireGuard tunnel of the nodes (README.md#grid-of-the-nodes)"
+    # the variable of nginx
+    # shellcheck disable=SC2016
+    printf 'map "" $nodes_grid_tls {\n  default %s;\n}\n' "$tls"
+  } 2> /dev/null > "$NODES_GRID_CONF"; then
+    ui_callout error "${NODES_GRID_CONF} is not writable for $(id -un): remove it (rm -f ${NODES_GRID_CONF}) and run ./zebrunner.sh start (README.md#troubleshooting)."
+    return 1
+  fi
+}
+
 # valid_port_range <first>-<last>: succeeds for a range of the ports 1024-65535
 valid_port_range() {
   local first
@@ -2360,6 +2397,8 @@ cd "$BASEDIR" || exit
 
 # the proxies in front of stf-proxy (README.md#a-proxy-in-front-of-stf-proxy), written by setup and start
 TRUSTED_PROXIES_CONF="configuration/stf-proxy/trusted-proxies.conf"
+# the grid of the nodes on STF_PORT, closed with the WireGuard tunnel (README.md#grid-of-the-nodes), written by setup and start
+NODES_GRID_CONF="configuration/stf-proxy/nodes-grid.conf"
 
 # shellcheck source=patch/utility.sh
 source patch/utility.sh

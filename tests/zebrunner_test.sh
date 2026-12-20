@@ -1820,6 +1820,14 @@ sha256_of "$conf" > "${conf}.sha256"
 zbr "" start > /dev/null
 check "without the tunnel start keeps a configuration without the listener of the relay" "" \
   "$(grep 'listen 4447' "$conf")"
+# the grid of the nodes on STF_PORT (README.md#grid-of-the-nodes): the nodes without the tunnel register there
+nodes_grid="${MCLOUD}/configuration/stf-proxy/nodes-grid.conf"
+# shellcheck disable=SC2016 # the variables of nginx
+check "without the tunnel the nodes register on STF_PORT" 'map "" $nodes_grid_tls {
+  default 1;
+}' "$(grep -v '^#' "$nodes_grid")"
+check_contains "stf-proxy includes the grid of the nodes on STF_PORT" "include /etc/nginx/nodes-grid.conf;" \
+  "$(cat "${WORK}/nginx.conf.relay")"
 
 wg_setting NODES_WIREGUARD true
 reset_calls
@@ -1842,6 +1850,20 @@ echo "# a change by hand" >> "$conf"
 check_contains "a configuration changed by hand without the listener of the relay is reported" \
   "has no listener of the relay of the WireGuard tunnel: the nodes do not reach the grid" "$(zbr "" start)"
 check_contains "a configuration changed by hand is kept with the tunnel" "# a change by hand" "$(cat "$conf")"
+# shellcheck disable=SC2016 # the variables of nginx
+check "with the tunnel STF_PORT has no grid of the nodes" 'map "" $nodes_grid_tls {
+  default 0;
+}' "$(grep -v '^#' "$nodes_grid")"
+# a generated configuration of an earlier MCloud keeps the grid of the nodes open on STF_PORT: start writes the new one;
+# one changed by hand is reported with the tunnel
+grep -v 'include /etc/nginx/nodes-grid.conf' "${WORK}/nginx.conf.relay" > "$conf"
+sha256_of "$conf" > "${conf}.sha256"
+zbr "" start > /dev/null
+check "start writes the configuration with the grid of the nodes on STF_PORT again" "$(cat "${WORK}/nginx.conf.relay")" "$(cat "$conf")"
+grep -v 'include /etc/nginx/nodes-grid.conf' "${WORK}/nginx.conf.relay" > "$conf"
+echo "# a change by hand" >> "$conf"
+check_contains "a configuration changed by hand without the grid of the nodes on STF_PORT is reported with the tunnel" \
+  "has no include of nodes-grid.conf: /grid/register and /grid/api/proxy stay open on STF_PORT" "$(zbr "" start)"
 cp "${WORK}/nginx.conf.relay" "$conf"
 sha256_of "$conf" > "${conf}.sha256"
 check "the ZeroMQ endpoints of the nodes at the WireGuard address of the server" "10.234.0.1" "$(value .env NODES_HOST)"
@@ -1995,8 +2017,10 @@ wg_setting NODES_WIREGUARD yes
 reset_calls
 output="$(zbr "" start)"
 check_contains "an invalid NODES_WIREGUARD is reported" "NODES_WIREGUARD of .env is 'yes', not true or false: the WireGuard tunnel of the nodes is off." "$output"
+# stf-proxy reads the grid of the nodes on STF_PORT again: the tunnel is off
 check "an invalid NODES_WIREGUARD starts no wireguard" "network|inspect|infra
-compose|up|-d" "$(docker_calls)"
+compose|up|-d
+exec|stf-proxy|nginx|-s|reload" "$(docker_calls)"
 
 # off again: as before the tunnel, the key is kept for the next time
 wg_setting NODES_WIREGUARD false
@@ -2285,7 +2309,8 @@ check "shutdown removes the services and the volumes of the project" "compose|--
 volume|rm|mcloud_stf-db-volume
 volume|rm|mcloud_stf-temp-volume" "$(docker_calls | grep -v -e '^volume|inspect|' -e '^volume|ls|')"
 for file in .env variables.env grid.env backup/settings.env configuration/stf-proxy/nginx.conf configuration/adb-relay/stf-token \
-  configuration/stf-proxy/grid-auth.conf configuration/stf-proxy/nginx.conf.sha256 configuration/stf-proxy/trusted-proxies.conf; do
+  configuration/stf-proxy/grid-auth.conf configuration/stf-proxy/nginx.conf.sha256 configuration/stf-proxy/trusted-proxies.conf \
+  configuration/stf-proxy/nodes-grid.conf; do
   check "shutdown removes ${file}" "no" "$([[ -e "${MCLOUD}/${file}" ]] && echo yes || echo no)"
 done
 

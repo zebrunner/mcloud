@@ -26,6 +26,11 @@ http {
   real_ip_header X-Forwarded-For;
   real_ip_recursive on;
 
+  # $nodes_grid_tls: 1 when the nodes register over the TLS of this server (/grid/register, /grid/api/proxy below), 0 with
+  # the WireGuard tunnel of the nodes, where every node registers through the tunnel on the port 4446 and these paths
+  # answer 404 here (README.md#grid-of-the-nodes); ./zebrunner.sh setup and start write it from NODES_WIREGUARD of .env
+  include /etc/nginx/nodes-grid.conf;
+
   # the scheme of the client for STF and HSTS: the one of this server, or X-Forwarded-Proto of a trusted proxy in front of
   # it; the header of any other client is ignored, as are its X-Forwarded-For and X-Real-IP: every location gives the
   # units the address of the client as $remote_addr
@@ -505,6 +510,9 @@ http {
     # the registration of Appium over the TLS of this server (README.md#grid-of-the-nodes): the nodes without the WireGuard
     # tunnel register here, the node token stays encrypted; the grid checks the node token as on the port 4446
     location = /grid/register {
+      if ($nodes_grid_tls = 0) {
+        return 404;
+      }
       limit_except POST {
         deny all;
       }
@@ -516,8 +524,12 @@ http {
       proxy_set_header X-MCloud-Node-Transport $node_transport_stf;
     }
 
-    # the check of a registered node over TLS: GET /grid/api/proxy?id=<node url>
+    # the check of a registered node over TLS: GET /grid/api/proxy?id=<node url>; the grid tells a node that sends its hub
+    # token (X-MCloud-Hub-Token) that it is registered only with that token
     location = /grid/api/proxy {
+      if ($nodes_grid_tls = 0) {
+        return 404;
+      }
       limit_except GET {
         deny all;
       }
