@@ -663,12 +663,36 @@ doctor_api() {
     doctor_fail "The grid does not answer on $(agents_ip):4446 (HTTP ${code:-000}): the nodes can't register Appium." \
       "docker logs mcloud-grid; docker logs stf-proxy; ./zebrunner.sh start"
   fi
+  doctor_nodes_grid
   # the nodes of an earlier release get their node token back from the grid, a plain registration without the tunnel
   # sends it unencrypted (README.md#grid-of-the-nodes)
   if [[ "$(doctor_value .env NODE_LEGACY_REGISTRATION)" == "false" ]]; then
     doctor_ok "The grid takes the nodes with a hub token over TLS or the WireGuard tunnel only (NODE_LEGACY_REGISTRATION=false)"
   else
     ui_info "The grid also takes the nodes of earlier releases and the plain registrations without the tunnel (deprecated): set NODE_LEGACY_REGISTRATION=false in .env once every node is updated, then ./zebrunner.sh restart (README.md#grid-of-the-nodes)."
+  fi
+}
+
+# doctor_nodes_grid: the grid of the nodes on STF_PORT (/grid/register, /grid/api/proxy, README.md#grid-of-the-nodes):
+# the nodes without the WireGuard tunnel register there over the TLS of STF_URL; with the tunnel every node registers
+# through it and STF_PORT answers these paths 404
+doctor_nodes_grid() {
+  local url port code
+  url="$(doctor_value .env STF_URL)"
+  port="$(doctor_value .env STF_PORT)"
+  code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "${url%%://*}://127.0.0.1:${port}/grid/api/proxy?id=none" 2> /dev/null)"
+  if wg_on && [[ "$code" == "404" ]]; then
+    doctor_ok "The grid of the nodes is closed on STF_PORT: every node registers through the WireGuard tunnel"
+  elif wg_on && [[ "$code" == "200" ]]; then
+    doctor_warn "The grid of the nodes answers on STF_PORT (/grid/register, /grid/api/proxy) although every node registers through the WireGuard tunnel." \
+      "./zebrunner.sh start; a configuration/stf-proxy/nginx.conf changed by hand needs the include of nodes-grid.conf and the checks of \$nodes_grid_tls of nginx.conf.original (README.md#grid-of-the-nodes)"
+  elif wg_on; then
+    doctor_warn "The grid of the nodes on STF_PORT could not be checked (HTTP ${code:-000})." "docker logs stf-proxy; ./zebrunner.sh start"
+  elif [[ "$code" == "200" ]]; then
+    doctor_ok "The nodes register over STF_URL on STF_PORT (/grid/register, /grid/api/proxy)"
+  else
+    doctor_fail "The grid of the nodes does not answer on STF_PORT (HTTP ${code:-000}): the nodes can't register Appium over STF_URL." \
+      "docker logs stf-proxy; ./zebrunner.sh start (README.md#grid-of-the-nodes)"
   fi
 }
 
