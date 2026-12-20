@@ -189,7 +189,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `MEM_LIMIT_*`, `RETHINKDB_CACHE_SIZE`, `HMDM_JAVA_OPTS` | see [Memory limits](#memory-limits) | the memory limits of the services, the cache of RethinkDB and the heap of Headwind MDM; the values of the previous setup are kept |
 | `TAG_NGINX` | `1.31.10` | the tag of `nginx` |
 | `TAG_ALPINE` | `3.24.4` | the tag of `alpine` (the services `wireguard` and `acme`, the archives of the volumes of the MDM, age of the [encrypted backup](#encrypted-backup) on a server without it) |
-| `TAG_SELENIUM_HUB` | `3.1.4` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
+| `TAG_SELENIUM_HUB` | `3.1.5` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
 | `TAG_RETHINKDB` | `2.4.4-bookworm-slim` | the tag of `rethinkdb` |
 | `TAG_STF` | `3.1.3` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release has its version |
 | `TAG_MDM` | `1.0.1` | the tag of `public.ecr.aws/zebrunner/mcloud-mdm` (the MDM) |
