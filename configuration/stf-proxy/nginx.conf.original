@@ -255,6 +255,31 @@ http {
       proxy_read_timeout      300;
     }
 
+    # the sessions of the grid at the path of MCloud 3.0, /mcloud/wd/hub/sessions: AllSessionsServlet for the tools of the
+    # earlier farms (without it the hub takes "sessions" for the id of a session)
+    location = /mcloud/wd/hub/sessions {
+      auth_request /_hub_auth/console;
+      auth_request_set $hub_user $upstream_http_x_mcloud_user;
+      auth_request_set $hub_admin $upstream_http_x_mcloud_admin;
+      auth_request_set $hub_token $upstream_http_x_mcloud_token;
+      error_page 401 = @hub_unauthorized;
+
+      set $upstream_hub mcloud-grid:4444;
+      proxy_pass http://$upstream_hub/grid/admin/AllSessionsServlet$is_args$args;
+      proxy_http_version 1.1;
+      proxy_set_header Authorization "";
+      proxy_set_header Cookie "";
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-MCloud-Auth $grid_auth_secret;
+      proxy_set_header X-MCloud-User $hub_user;
+      proxy_set_header X-MCloud-Admin $hub_admin;
+      proxy_set_header X-MCloud-Token $hub_token;
+      proxy_connect_timeout   60;
+      proxy_send_timeout      300;
+      proxy_read_timeout      300;
+    }
+
     # the devices and the sessions of the grid as JSON: a user sees the own sessions, an admin all of them
     location ~ ^/mcloud/grid/admin/(?<grid_servlet>DevicesServlet|AllSessionsServlet)/?$ {
       auth_request /_hub_auth/console;
