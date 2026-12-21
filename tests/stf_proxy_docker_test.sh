@@ -257,6 +257,10 @@ check "the devices of the grid with an access token" "grid GET /grid/admin/Devic
   "$(body /mcloud/grid/admin/DevicesServlet -A curl "${john[@]}")"
 check "the sessions of the grid for a signed-in user" "grid GET /grid/admin/AllSessionsServlet upgrade=[] connection=[] agent=[curl] ${as_cookie}" \
   "$(body /mcloud/grid/admin/AllSessionsServlet -A curl -H "Cookie: ssid=good")"
+check "the sessions at the path of MCloud 3.0 go to AllSessionsServlet with the user" \
+  "grid GET /grid/admin/AllSessionsServlet upgrade=[] connection=[] agent=[curl] ${as_john}" \
+  "$(body /mcloud/wd/hub/sessions -A curl "${john[@]}")"
+check "the sessions at the path of MCloud 3.0 need a user" "401" "$(http_code /mcloud/wd/hub/sessions)"
 check "the metrics are refused to a user" "403 403" \
   "$(http_code /mcloud/grid/admin/MetricsServlet "${john[@]}") $(http_code /mcloud/grid/admin/MetricsServlet -H "Cookie: ssid=good")"
 check "the metrics for an admin" "grid GET /grid/admin/MetricsServlet upgrade=[] connection=[] agent=[curl] ${as_admin}" \

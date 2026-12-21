@@ -527,7 +527,7 @@ https://<user>:<token>@<host>:<port>/mcloud/wd/hub
 | `/mcloud/wd/hub/status` | a user signed in to STF or with an access token (a monitoring: `Basic <user>:<token>`): the status of the hub, with the versions of the system and Java of the grid | `401` |
 | `/mcloud/wd/hub`, `/mcloud/playwright/<session id>`, `POST /mcloud/grid/admin/TerminateSessionServlet` | a user with an access token | `401`, an error of WebDriver |
 | `/mcloud/grid/console` | a user signed in to STF (or an access token) | the sign-in of STF |
-| `/mcloud/grid/admin/DevicesServlet`, `/mcloud/grid/admin/AllSessionsServlet` | a user signed in to STF or with an access token | `401` |
+| `/mcloud/grid/admin/DevicesServlet`, `/mcloud/grid/admin/AllSessionsServlet` (also at `/mcloud/wd/hub/sessions`, the path of MCloud 3.0) | a user signed in to STF or with an access token | `401` |
 | `/mcloud/grid/admin/MetricsServlet` | an admin of STF (Prometheus: an access token of an admin as `Bearer`) | `401`, `403` for a user |
 | the other paths of `/mcloud` (the API of the hub, the registration of the nodes) | nobody | `404` |
 
@@ -702,6 +702,7 @@ The values are the ones of docker (`768m`, `2g`); a change of `.env` needs `./ze
 | `/mcloud/grid/console` | the grid console with the devices, for the users signed in to STF |
 | `/mcloud/grid/admin/DevicesServlet` | the devices of the grid as JSON: their status and sessions (the details of the own sessions) |
 | `/mcloud/grid/admin/AllSessionsServlet` | the own active sessions as JSON, all of them for an admin |
+| `/mcloud/wd/hub/sessions` | the same as `/mcloud/grid/admin/AllSessionsServlet`: the path of the sessions of MCloud 3.0 for the tools of the earlier farms |
 | `/mcloud/grid/admin/MetricsServlet` | the Prometheus metrics of the grid, for an admin of STF |
 | `POST /mcloud/grid/admin/TerminateSessionServlet` | terminates a session with the access token of its user (or of an admin), see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#terminating-a-session) |
 
