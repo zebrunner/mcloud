@@ -1,8 +1,8 @@
 #!/bin/bash
 # Tests of adb-relay in docker: the auto mode (ADB_RELAY=true) with a fake STF API (the devices of the enrolled nodes) on
 # the port of stf-proxy of the host and a stand-in node in a docker network; the sessions through the relay, the
-# reload when the devices change (an open session goes on) and the functions of adb-relay.sh with the bash and the mawk of
-# the nginx image. The containers have fixed names and use the ports 17400-17499 and 18082 of the host.
+# reload when the devices change (an open session goes on), the limit of the connections of one client address and the
+# functions of adb-relay.sh with the bash and the mawk of the nginx image. The containers have fixed names and use the ports 17400-17499 and 18082 of the host.
 source "$(dirname "$0")/lib.sh"
 
 require_cmd docker
@@ -180,6 +180,48 @@ run_check "a new token is read on the next sync" wait_for 30 relay_log_has "The 
 check "the relay has no other secret of MCloud" "" \
   "$(docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' adb-relay | tr ' ' '\n' | grep variables.env)"
 
+section "the connections of one client address"
+# another address of the server: its connections are another client of the relay
+other_address="$(docker run --rm --network host "$NGINX" hostname -I 2> /dev/null | tr ' ' '\n' |
+  grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -1)"
+sed -i.orig -e "s|^ADB_RELAY_CLIENT_CONNECTIONS=.*|ADB_RELAY_CLIENT_CONNECTIONS=2|" "${MCLOUD}/.env"
+run_check "adb-relay with 2 connections of one client address" \
+  bash -c "cd '${MCLOUD}' && docker compose --profile adb-relay up -d adb-relay"
+run_check "adb-relay relays the devices again" wait_for 60 relay_log_has "Android devices of the nodes relayed: 2."
+check_contains "the log names the limit" "the connections of one client address at a time: 2." "$(docker logs adb-relay 2>&1)"
+# two sessions of 127.0.0.1 stay open (two ports, one limit), a third one of 127.0.0.1 is closed by the relay before the
+# node, another address gets its own sessions, a session of 127.0.0.1 again once one of its sessions ended
+# shellcheck disable=SC2016 # a script of bash in the container
+answers="$(docker run --rm --network host -e OTHER="$other_address" "$NGINX" bash -c '
+  # a write to the closed connection
+  trap "" PIPE
+  exec 3<> /dev/tcp/127.0.0.1/17401 && echo one >&3 && timeout 5 head -1 <&3
+  exec 4<> /dev/tcp/127.0.0.1/17421 && echo two >&4 && timeout 5 head -1 <&4
+  exec 5<> /dev/tcp/127.0.0.1/17401 && { echo three >&5; } 2> /dev/null; echo "third=[$(timeout 5 head -1 <&5 2> /dev/null)]"
+  exec 5>&-
+  if [[ -n "$OTHER" ]]; then
+    exec 6<> "/dev/tcp/${OTHER}/17401" && echo other >&6 && timeout 5 head -1 <&6
+    exec 7<> "/dev/tcp/${OTHER}/17421" && echo other >&7 && timeout 5 head -1 <&7
+  fi
+  exec 3>&-
+  sleep 1
+  exec 8<> /dev/tcp/127.0.0.1/17401 && echo again >&8 && timeout 5 head -1 <&8' 2>&1)"
+check "the first two connections of a client address go to the node" "17401 one
+17421 two" "$(sed -n '1,2p' <<< "$answers")"
+check "the next connection of that address is closed by the relay" "third=[]" "$(sed -n '3p' <<< "$answers")"
+check_contains "the relay logs the refused connection (503)" "127.0.0.1 [" "$(docker logs adb-relay 2>&1 | grep ' 503 ')"
+check_contains "the relay logs the limit" 'limiting connections by zone "adb_relay_clients"' "$(docker logs adb-relay 2>&1)"
+check "a connection of that address once one of its sessions ended" "17401 again" "$(tail -n 1 <<< "$answers")"
+if [[ -z "$other_address" ]]; then
+  skip_check "another client address is not limited by the first one" "the network of the host has no IPv4 address but the loopback"
+else
+  check "another client address is not limited by the first one" "17401 other
+17421 other" "$(sed -n '4,5p' <<< "$answers")"
+  check_contains "the limit is per the address the relay sees, the one it gives the node" "17401 PROXY TCP4 ${other_address} " \
+    "$(docker logs adb-relay-test-host 2>&1)"
+fi
+sed -i.orig -e "s|^ADB_RELAY_CLIENT_CONNECTIONS=.*|ADB_RELAY_CLIENT_CONNECTIONS=64|" "${MCLOUD}/.env"
+
 section "without the auto mode"
 # ./zebrunner.sh starts adb-relay with ADB_RELAY=true only; a container started otherwise relays nothing
 sed -i.orig "s|^ADB_RELAY=.*|ADB_RELAY=false|" "${MCLOUD}/.env"
@@ -194,8 +236,6 @@ check_not_contains "no sync without the auto mode" "Android devices of the nodes
 section "the addresses of ADB_RELAY_ADDRESSES"
 # another program of the server on the port of a device at another address of the server, like the published port of a
 # device of a node on the server itself (README.md#devices-on-the-mcloud-server)
-other_address="$(docker run --rm --network host "$NGINX" hostname -I 2> /dev/null | tr ' ' '\n' |
-  grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | head -1)"
 if [[ -z "$other_address" ]]; then
   skip_check "the relay on its addresses only" "the network of the host has no IPv4 address but the loopback"
 else
