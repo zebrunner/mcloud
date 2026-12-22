@@ -1,0 +1,5 @@
+# The documentation: a change of these files only does not run the tests again (README.md#the-tested-trees of
+# mcloud-conventions); only the patterns of the documentation, no file of tests/ (make lint)
+**/*.md
+docs/**
+LICENSE
