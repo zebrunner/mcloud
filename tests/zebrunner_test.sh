@@ -773,6 +773,18 @@ check_contains "an invalid ADB_RELAY_PROXY_PROTOCOL is reported" \
   "ADB_RELAY_PROXY_PROTOCOL of .env 'maybe' is not true or false: adb-relay sends the PROXY protocol header." "$(zbr "" start)"
 relay_setting ADB_RELAY_PROXY_PROTOCOL true
 check_not_contains "no warning with ADB_RELAY_PROXY_PROTOCOL=true" "ADB_RELAY_PROXY_PROTOCOL" "$(zbr "" start)"
+relay_setting ADB_RELAY_CLIENT_CONNECTIONS 0
+check_contains "no limit of the connections of a client is reported" \
+  "ADB_RELAY_CLIENT_CONNECTIONS of .env is 0: one client address may take every connection of adb-relay" "$(zbr "" start)"
+for value in -1 many 100000 010; do
+  relay_setting ADB_RELAY_CLIENT_CONNECTIONS "$value"
+  check_contains "ADB_RELAY_CLIENT_CONNECTIONS '${value}' is reported" \
+    "ADB_RELAY_CLIENT_CONNECTIONS of .env '${value}' is not a number of connections (0-99999): adb-relay takes 64" "$(zbr "" start)"
+done
+relay_setting ADB_RELAY_CLIENT_CONNECTIONS 8
+check_not_contains "no warning with a limit of the connections of a client" "ADB_RELAY_CLIENT_CONNECTIONS" "$(zbr "" start)"
+zbr "$(answers "" "" "" "" "")" setup > /dev/null
+check "the setup keeps the limit of the connections of a client" "8" "$(value .env ADB_RELAY_CLIENT_CONNECTIONS)"
 replace "${MCLOUD}/variables.env" "STF_TOKEN=api-token" "STF_TOKEN="
 output="$(zbr "" start)"
 replace "${MCLOUD}/variables.env" "STF_TOKEN=" "STF_TOKEN=api-token"
@@ -796,6 +808,7 @@ if docker compose version > /dev/null 2>&1; then
   relay_setting ADB_RELAY_ADDRESSES 192.0.2.10
   check "docker compose passes the settings of the auto mode to adb-relay" "ADB_RELAY: \"true\"
 ADB_RELAY_ADDRESSES: 192.0.2.10
+ADB_RELAY_CLIENT_CONNECTIONS: \"8\"
 ADB_RELAY_PORTS: 7400-7799
 ADB_RELAY_PROXY_PROTOCOL: \"true\"
 ADB_RELAY_SYNC_SECONDS: \"30\"" \
