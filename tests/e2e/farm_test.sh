@@ -22,6 +22,8 @@ LOGS="${E2E_LOGS:-${WORK}/logs}"
 MCLOUD="${WORK}/mcloud"
 APP="https://github.com/appium/android-apidemos/releases/download/v6.0.2/ApiDemos-debug.apk"
 MINIO="e2e-minio"
+# the S3 of the artifacts, pinned: the version and the digest of its multi-platform image
+MINIO_IMAGE="docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372"
 S3_USER="e2e-user"
 S3_PASSWORD="e2e-password"
 BUCKET="e2e"
@@ -185,7 +187,7 @@ section "S3"
 # it reaches MinIO by its port published on the address of the machine, as an S3 outside the host
 docker run -d --name "$MINIO" --network infra -p "${HOST_IP}:9000:9000" \
   -e MINIO_ROOT_USER="$S3_USER" -e MINIO_ROOT_PASSWORD="$S3_PASSWORD" \
-  docker.io/pgsty/minio:latest server /data > /dev/null
+  "$MINIO_IMAGE" server /data > /dev/null
 run_check "MinIO answers" wait_for 60 s3 s3 ls
 run_check "the bucket of the artifacts" s3 s3 mb "s3://${BUCKET}"
 
