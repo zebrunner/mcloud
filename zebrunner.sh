@@ -1824,7 +1824,7 @@ trusted_proxy_addresses() {
     if [[ "$address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$ || "$address" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(/[0-9]{1,3})?$ ]]; then
       echo "$address"
     else
-      echo_warning "'${address}' of TRUSTED_PROXY_ADDRESSES of .env is not an address (10.0.0.5 or 172.18.0.0/16): skipped." >&2
+      echo_warning "'${address}' of TRUSTED_PROXY_ADDRESSES of .env is not an address (10.0.0.5 or 10.0.0.4/30): skipped." >&2
     fi
   done
 }
