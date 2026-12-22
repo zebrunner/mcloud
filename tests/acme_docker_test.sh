@@ -63,6 +63,12 @@ up_acme() {
   (cd "$MCLOUD" && docker compose --profile acme up -d --force-recreate acme > /dev/null 2>&1)
 }
 
+# stop_acme: stops the service acme, none of its checks runs until up_acme
+# shellcheck disable=SC2329 # called through run_check
+stop_acme() {
+  (cd "$MCLOUD" && docker compose --profile acme stop acme > /dev/null 2>&1)
+}
+
 # serial <file>: the serial number of a certificate
 serial() {
   openssl x509 -noout -serial -in "$1" 2> /dev/null
@@ -94,8 +100,7 @@ status_is() {
 }
 
 # validity_of_ca: the validity of the certificates of the CA that acme writes after a new certificate is 89 or 90 days
-# (the whole days of -checkend by the second of the check); acme truncates the file before it counts the days
-# shellcheck disable=SC2329 # called through wait_for
+# (the whole days of -checkend by the second of the check)
 validity_of_ca() {
   docker exec acme cat /data/validity-days 2> /dev/null | grep -qxE '89|90'
 }
@@ -104,6 +109,17 @@ validity_of_ca() {
 # shellcheck disable=SC2329 # called through wait_for
 log_has() {
   docker logs "$1" 2>&1 | grep -qF "$2"
+}
+
+# log_count <container> <text>: the number of the lines of the log of the container with the text
+log_count() {
+  docker logs "$1" 2>&1 | grep -cF "$2"
+}
+
+# log_count_above <container> <count> <text>: the log of the container has more lines with the text than the count
+# shellcheck disable=SC2329 # called through wait_for
+log_count_above() {
+  [[ "$(log_count "$1" "$3")" -gt "$2" ]]
 }
 
 # expiring: ssl.crt replaced by a self-signed certificate of mcloud.test with its key, valid for 10 days: acme renews it
@@ -215,14 +231,19 @@ check_contains "the reload of the certificate with ACME" "is checked every 1 sec
 check_not_contains "no reload without ACME" "is checked every" "$(docker logs acme-test-nginx-off 2>&1)"
 
 section "a renewal"
+# the lines of the log so far: the ones of this renewal and of the check after it come after them
+renewed="$(log_count acme "The new certificate of mcloud.test is valid until")"
+kept="$(log_count acme "The certificate of mcloud.test is valid until")"
 expiring
 expired_serial="$(serial "${SSL}/ssl.crt")"
 run_check "acme renews a certificate within ACME_RENEW_DAYS" wait_for 180 new_serial "$expired_serial"
 check "the renewal keeps the key" "$key" "$(openssl pkey -pubout -in "${SSL}/ssl.key")"
 run_check "the renewal says so" wait_for 30 log_has acme "The new certificate keeps the key of ssl.key."
-run_check "a valid certificate is kept" wait_for 30 log_has acme "The certificate of mcloud.test is valid until"
+# the new ssl.crt is there before the end of the renewal: acme logs its end after it wrote the validity
+run_check "the renewal ends" wait_for 30 log_count_above acme "$renewed" "The new certificate of mcloud.test is valid until"
+run_check "a valid certificate is kept" wait_for 30 log_count_above acme "$kept" "The certificate of mcloud.test is valid until"
 second="$(serial "${SSL}/ssl.crt")"
-run_check "the validity of the certificates of the CA" wait_for 30 validity_of_ca
+check "the validity of the certificates of the CA" "yes" "$(validity_of_ca && echo yes)"
 run_check "nginx serves the new certificate without a restart" wait_for 30 serves 18443 "$second"
 run_check "nginx tells about its reload" wait_for 10 log_has acme-test-nginx "nginx is reloaded"
 check "nginx without ACME keeps the certificate it read" "$first" "$(served 18444)"
@@ -233,7 +254,9 @@ run_check "acme keeps the certificate" wait_for 60 log_has acme "The certificate
 sleep 12
 check "no renewal at every check" "$second" "$(serial "${SSL}/ssl.crt")"
 set_env ACME_RENEW_DAYS 30
-run_check "acme with the renewal 30 days before" up_acme
+# acme stays stopped until the failed renewal: a check would renew the pair of the next section (a key of another
+# certificate) while the DNS server is up, and could still install it over the expiring certificate of the failed one
+run_check "acme stops" stop_acme
 
 section "a pair nginx refuses"
 cp "${SSL}/ssl.key" "${WORK}/ssl.key"
@@ -246,6 +269,9 @@ section "a failed renewal"
 docker stop acme-test-dns > /dev/null
 expiring
 expired_serial="$(serial "${SSL}/ssl.crt")"
+# a new account with the CA: Pebble reuses a valid authorization of the account for 1 order in 100 even with
+# PEBBLE_AUTHZREUSE=0 (rand.Intn(100) > 0 of its wfe.go), and that renewal needs no DNS server
+set_env ACME_EMAIL renewal@mcloud.test
 run_check "acme without the DNS server" up_acme
 run_check "a failed renewal is the status of acme" wait_for 180 status_is fail
 check_contains "a failed renewal is logged" "No new certificate of mcloud.test" "$(docker logs acme 2>&1)"

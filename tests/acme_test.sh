@@ -193,9 +193,14 @@ check "the days left of a certificate of 45 days" "$days" "$(one_of "$days" 44 4
 ACME_RENEW_DAYS=100
 check "ACME_RENEW_DAYS of the validity or longer: a third of it" "$((validity / 3))" "$(renew_days)"
 check "no renewal of a new certificate with a long ACME_RENEW_DAYS" "" "$(renewal_reason)"
+# shellcheck disable=SC2012 # one known file, ls is the same on Linux and macOS
+validity_inode="$(ls -i "${DATA_DIR}/validity-days" | awk '{print $1}')"
 rm -f "${SSL_DIR}/ssl.crt"
 output="$(obtain)"
 validity="$(cat "${DATA_DIR}/validity-days")"
+# shellcheck disable=SC2012 # one known file, ls is the same on Linux and macOS
+check "the validity is written aside and renamed over the old one: a reader never sees it empty" "renamed|" \
+  "$([[ "$(ls -i "${DATA_DIR}/validity-days" | awk '{print $1}')" != "$validity_inode" ]] && echo renamed)|$(find "$DATA_DIR" -name '.validity-days.*')"
 check_contains "a long ACME_RENEW_DAYS is reported" "ACME_RENEW_DAYS 100 is not shorter than the ${validity} days of the new certificate: it is renewed $((validity / 3)) days before its expiry instead" "$output"
 ACME_RENEW_DAYS=30
 check "a shorter ACME_RENEW_DAYS as it is" "30" "$(renew_days)"
