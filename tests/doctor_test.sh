@@ -14,8 +14,8 @@ copy_repo "$MCLOUD"
 # no-network, project-dir (the folder of the compose project), services (config --services), ps (compose ps lines),
 # restarts (the restart count of every container), handshakes (docker exec: wg show of the service wireguard),
 # mdm-logs and mdm-logs-recent (docker logs of mcloud-mdm, with --since), mdm-agents and mdm-agents.status (docker
-# exec mcloud-mdm -android-agents; none: an mcloud-mdm without the flag); ip:
-# ip-wireguard (the interface of the tunnel); curl: user.json and user.status (GET /api/v1/user), nodes.json and
+# exec mcloud-mdm -android-agents; none: an mcloud-mdm without the flag), gateways and infra-ipv6 (network inspect of
+# infra: its gateways, EnableIPv6); ip: ip-wireguard (the interface of the tunnel), ip-v6 (ip -6: the IPv6 addresses); curl: user.json and user.status (GET /api/v1/user), nodes.json and
 # nodes.status, devices.json, grid.status (the grid on 4446), grid-tls.status (the grid of the nodes on STF_PORT),
 # url.status (STF_URL), closed-ports (one per line: a port
 # closed on every address or <address>:<port>)
@@ -26,7 +26,10 @@ case "$1 $2" in
   "version --format") echo 29.1.0 ;;
   "compose version") cat "${STUB_DIR}/compose-version" ;;
   "info --format") echo /var/lib/docker ;;
-  "network inspect") [[ -f "${STUB_DIR}/no-network" ]] && exit 1 ;;
+  "network inspect")
+    [[ -f "${STUB_DIR}/no-network" ]] && exit 1
+    [[ "$*" == *Gateway* ]] && cat "${STUB_DIR}/gateways" 2> /dev/null
+    [[ "$*" == *EnableIPv6* ]] && cat "${STUB_DIR}/infra-ipv6" 2> /dev/null ;;
   "ps -a") cat "${STUB_DIR}/project-dir" 2> /dev/null ;;
   "inspect --format")
     if [[ "$3" == *Running* ]]; then echo true; else cat "${STUB_DIR}/restarts" 2> /dev/null || echo 0; fi ;;
@@ -52,7 +55,8 @@ exit 0'
 stub df 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "/dev/sda1 100 50 50 $(cat "${STUB_DIR}/disk")% /"'
 # shellcheck disable=SC2016
-stub ip 'echo "1: lo    inet 127.0.0.1/8 scope host lo"
+stub ip '[[ "$1" == -6 ]] && { cat "${STUB_DIR}/ip-v6" 2> /dev/null; exit 0; }
+echo "1: lo    inet 127.0.0.1/8 scope host lo"
 echo "2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0"
 cat "${STUB_DIR}/ip-wireguard" 2> /dev/null'
 # shellcheck disable=SC2016
@@ -700,6 +704,39 @@ set_value .env MDM_ANDROID_LEGACY_SETUP often
 zbr doctor
 check_contains "an invalid value fails" "MDM_ANDROID_LEGACY_SETUP of .env is 'often', not true or false" "$OUT"
 set_value .env MDM_ANDROID_LEGACY_SETUP false
+
+section "a node on the server and the MDM"
+zbr doctor
+check_not_contains "off by default: nothing" "MDM_SERVER_NODE" "$OUT"
+set_value .env MDM_SERVER_NODE true
+echo "172.18.0.1 " > "${WORK}/gateways"
+# the variable of nginx
+# shellcheck disable=SC2016
+printf '%s\n' 'geo $mdm_node_site {' '  default 0;' '  203.0.113.10 1;' '}' > "${MCLOUD}/configuration/stf-proxy/mdm/http-mdm.conf"
+zbr doctor
+check_contains "a gateway of infra that stf-proxy does not take fails" \
+  "MDM_SERVER_NODE=true, but stf-proxy refuses the gateway 172.18.0.1 of the docker network infra" "$OUT"
+# shellcheck disable=SC2016
+printf '%s\n' 'geo $mdm_node_site {' '  default 0;' '  203.0.113.10 1;' '  172.18.0.1 1;' '}' > "${MCLOUD}/configuration/stf-proxy/mdm/http-mdm.conf"
+zbr doctor
+check_contains "the gateway of infra in stf-proxy" \
+  "MDM_SERVER_NODE=true: a node on this server reaches the paths of the nodes of the MDM from the gateway 172.18.0.1 of the docker network infra" "$OUT"
+check_not_contains "no IPv6 address: no warning" "global IPv6 address" "$OUT"
+echo "2: eth0    inet6 2001:db8::5/64 scope global" > "${WORK}/ip-v6"
+zbr doctor
+check_contains "an IPv6 address of the server is a warning" \
+  "MDM_SERVER_NODE=true and this server has a global IPv6 address: docker-proxy may give stf-proxy the IPv6 clients" "$OUT"
+echo true > "${WORK}/infra-ipv6"
+zbr doctor
+check_not_contains "infra with IPv6: no warning" "global IPv6 address" "$OUT"
+: > "${WORK}/gateways"
+zbr doctor
+check_contains "no gateway of infra fails" "MDM_SERVER_NODE=true, but the docker network infra has no gateway" "$OUT"
+set_value .env MDM_SERVER_NODE sometimes
+zbr doctor
+check_contains "an invalid value fails" "MDM_SERVER_NODE of .env is 'sometimes', not true or false" "$OUT"
+set_value .env MDM_SERVER_NODE false
+rm -f "${WORK}/gateways" "${WORK}/infra-ipv6" "${WORK}/ip-v6" "${MCLOUD}/configuration/stf-proxy/mdm/http-mdm.conf"
 set_value .env MDM_ENABLED false
 reset_calls
 

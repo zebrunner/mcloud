@@ -42,6 +42,19 @@ mdm_addresses() {
   done
 }
 
+# mdm_server_gateways: with MDM_SERVER_NODE=true of .env the gateways of the docker network infra, one per line, nothing
+# otherwise: docker gives stf-proxy the connections of this server to its published ports from them (docker-proxy, the
+# NAT hairpin), so the MDM calls of a node on this server (README.md#devices-on-the-mcloud-server)
+mdm_server_gateways() {
+  local gateway
+  [[ "$(mdm_setting MDM_SERVER_NODE)" == "true" ]] || return 0
+  for gateway in $(docker network inspect infra --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2> /dev/null); do
+    if [[ "$gateway" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "$gateway" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*$ ]]; then
+      echo "$gateway"
+    fi
+  done
+}
+
 # mdm_volume_exists <volume>: the docker volume of a volume of docker-compose.yml of this folder exists
 mdm_volume_exists() {
   docker volume inspect "$(compose_project)_$1" > /dev/null 2>&1
@@ -145,6 +158,18 @@ mdm_check() {
   if [[ -z "$(mdm_addresses)" ]]; then
     echo_warning "MDM_SITE_ADDRESSES of .env has no address: no device and no node reaches the MDM. Set the fixed public addresses of the sites of the devices (README.md#mdm)."
   fi
+  case "$(mdm_setting MDM_SERVER_NODE)" in
+  "" | false) ;;
+  true)
+    # the setup may run before the network infra exists, start creates it first
+    if [[ "${1:-}" != "setup" && -z "$(mdm_server_gateways)" ]]; then
+      echo_warning "MDM_SERVER_NODE=true, but the docker network infra has no gateway: a node on this server does not reach the MDM (README.md#devices-on-the-mcloud-server)."
+    fi
+    ;;
+  *)
+    echo_warning "MDM_SERVER_NODE of .env is '$(mdm_setting MDM_SERVER_NODE)', not true or false: a node on this server does not reach the MDM (README.md#devices-on-the-mcloud-server)."
+    ;;
+  esac
   case "$(mdm_setting MDM_ENFORCE_NODE_BINDING)" in
   false) ;;
   "" | true)
@@ -314,6 +339,7 @@ write_mdm_proxy() {
   local after
   local addresses
   local address
+  local gateway
   local token
   local admin_token
   MDM_PROXY_CHANGED=""
@@ -332,6 +358,19 @@ write_mdm_proxy() {
       echo "  default 0;"
       for address in $addresses; do
         echo "  ${address} 1;"
+      done
+      echo "}"
+      echo "# the paths of the nodes: the sites and, with MDM_SERVER_NODE=true, the gateway of the docker network infra, the"
+      echo "# address of the calls of a node on this server (README.md#devices-on-the-mcloud-server)"
+      echo "geo \$mdm_node_site {"
+      echo "  default 0;"
+      for address in $addresses; do
+        echo "  ${address} 1;"
+      done
+      for gateway in $(mdm_server_gateways); do
+        if ! grep -qxF "$gateway" <<< "$addresses"; then
+          echo "  ${gateway} 1;"
+        fi
       done
       echo "}"
     } > "${MDM_PROXY_DIR}/http-mdm.conf"
@@ -354,8 +393,9 @@ mdm_locations() {
   # the variables of nginx
   # shellcheck disable=SC2016
   printf '%s\n' '# written by ./zebrunner.sh setup and start (README.md#mdm): the paths of the devices and of the nodes, from the' \
-    '# addresses of MDM_SITE_ADDRESSES only; the API of NanoHUB, the device listener of mcloud-mdm and the web panel of' \
-    '# Headwind MDM are not published; the address and the scheme of the client are the ones of stf-proxy (or of a proxy' \
+    '# addresses of MDM_SITE_ADDRESSES only (the paths of the nodes also from a node on this server, MDM_SERVER_NODE); the' \
+    '# API of NanoHUB, the device listener of mcloud-mdm and the web panel of Headwind MDM are not published; the address' \
+    '# and the scheme of the client are the ones of stf-proxy (or of a proxy' \
     '# of TRUSTED_PROXY_ADDRESSES in front of it): the forwarding headers of any other client never reach the MDM' \
     '' \
     '# iOS: the MDM protocol (NanoHUB checks the signature of the device identity of every request)' \
@@ -371,9 +411,24 @@ mdm_locations() {
     '  proxy_pass http://$upstream_nanohub;' \
     '}' \
     '' \
-    '# SCEP (one-time challenges) and the agent APK: no credentials of the client' \
-    'location ~ ^/(scep|android/agent\.apk)$ {' \
+    '# SCEP of the iOS devices (one-time challenges): no credentials of the client' \
+    'location = /scep {' \
     '  if ($mdm_device_site = 0) {' \
+    '    return 403;' \
+    '  }' \
+    '  proxy_set_header Host $host;' \
+    '  proxy_set_header X-Forwarded-Proto $forwarded_proto;' \
+    '  proxy_set_header X-Forwarded-For $remote_addr;' \
+    '  proxy_set_header X-Real-IP $remote_addr;' \
+    '  proxy_set_header Authorization "";' \
+    '  proxy_set_header Cookie "";' \
+    '  set $upstream_mdm mcloud-mdm:8080;' \
+    '  proxy_pass http://$upstream_mdm;' \
+    '}' \
+    '' \
+    '# the agent APK the nodes install: no credentials of the client' \
+    'location = /android/agent.apk {' \
+    '  if ($mdm_node_site = 0) {' \
     '    return 403;' \
     '  }' \
     '  proxy_set_header Host $host;' \
@@ -388,7 +443,7 @@ mdm_locations() {
     '' \
     '# the nodes: their node token (MCLOUD_NODE_TOKEN of mcloud-agent) checked by stf-api, then the enrollment token' \
     'location ~ ^/(mdm/(enroll|status|release)|android/(enroll|status|release))$ {' \
-    '  if ($mdm_device_site = 0) {' \
+    '  if ($mdm_node_site = 0) {' \
     '    return 403;' \
     '  }' \
     '  auth_request /_mdm_node_auth;' \
