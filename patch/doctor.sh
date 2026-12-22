@@ -213,6 +213,16 @@ doctor_settings() {
     else
       doctor_ok "adb-relay relays the remote debug ports ${value} (the ports of MCloud excluded)"
     fi
+    value="$(doctor_value .env ADB_RELAY_CLIENT_CONNECTIONS)"
+    if [[ "$value" == "0" ]]; then
+      doctor_warn "ADB_RELAY_CLIENT_CONNECTIONS=0: one client address may take every connection of adb-relay from the other users." \
+        "set ADB_RELAY_CLIENT_CONNECTIONS of .env to the most adb sessions of one address (64 by default), then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
+    elif [[ -n "$value" && ! "$value" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      doctor_warn "ADB_RELAY_CLIENT_CONNECTIONS of .env '${value}' is not a number of connections: adb-relay takes 64 connections of one client address at a time." \
+        "set ADB_RELAY_CLIENT_CONNECTIONS of .env to a number 1-99999 (0: no limit), then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
+    else
+      doctor_ok "adb-relay takes ${value:-64} connections of one client address at a time"
+    fi
     value="$(doctor_value .env ADB_RELAY_ADDRESSES)"
     if ! valid_relay_addresses "$value"; then
       doctor_fail "ADB_RELAY_ADDRESSES of .env '${value}' is not a list of IPv4 addresses: adb-relay relays no device." \

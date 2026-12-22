@@ -304,6 +304,18 @@ set_value .env ADB_RELAY_PORTS 7400-7999
 zbr doctor
 check_contains "adb-relay with ADB_RELAY_PORTS" "adb-relay relays the remote debug ports 7400-7999" "$OUT"
 check_not_contains "adb-relay with ADB_RELAY_PORTS passes" "without a valid ADB_RELAY_PORTS" "$OUT"
+check_contains "the connections of a client, 64 by default" "adb-relay takes 64 connections of one client address at a time" "$OUT"
+set_value .env ADB_RELAY_CLIENT_CONNECTIONS 0
+zbr doctor
+check_contains "no limit of the connections of a client is a warning" \
+  "ADB_RELAY_CLIENT_CONNECTIONS=0: one client address may take every connection of adb-relay" "$OUT"
+set_value .env ADB_RELAY_CLIENT_CONNECTIONS many
+zbr doctor
+check_contains "an invalid limit of the connections of a client is a warning" \
+  "ADB_RELAY_CLIENT_CONNECTIONS of .env 'many' is not a number of connections: adb-relay takes 64" "$OUT"
+set_value .env ADB_RELAY_CLIENT_CONNECTIONS 8
+zbr doctor
+check_contains "a limit of the connections of a client" "adb-relay takes 8 connections of one client address at a time" "$OUT"
 check_not_contains "adb-relay on every address by default" "ADB_RELAY_ADDRESSES" "$OUT"
 set_value .env ADB_RELAY_ADDRESSES 10.0.0.5
 zbr doctor
