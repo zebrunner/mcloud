@@ -11,11 +11,12 @@ source "${REPO}/patch/ui.sh"
 MCLOUD="${WORK}/mcloud"
 copy_repo "$MCLOUD"
 
-# docker records its calls; the volumes of ${STUB_DIR}/volumes exist (one per line, docker volume ls lists them); curl
-# answers the address of ifconfig.me
+# docker records its calls; the volumes of ${STUB_DIR}/volumes exist (one per line, docker volume ls lists them), the
+# gateways of the network infra are the ones of ${STUB_DIR}/gateways; curl answers the address of ifconfig.me
 # shellcheck disable=SC2016
 stub docker '(IFS="|"; echo "docker|$*") >> "${STUB_DIR}/calls.log"
 [[ "$1" == "inspect" ]] && echo true
+[[ "$1 $2 $3" == "network inspect infra" && "$*" == *Gateway* ]] && cat "${STUB_DIR}/gateways" 2> /dev/null
 [[ "$1 $2" == "volume inspect" ]] && { grep -qx "$3" "${STUB_DIR}/volumes" 2> /dev/null || exit 1; }
 [[ "$1 $2" == "volume ls" ]] && cat "${STUB_DIR}/volumes" 2> /dev/null
 exit 0'
@@ -47,6 +48,11 @@ setting() {
 # value <file> <name>: the value of a variable of an env file of the copy
 value() {
   sed -n "s/^$2=//p" "${MCLOUD}/$1"
+}
+
+# geo <name>: the addresses of a geo of the locations of stf-proxy, one per line
+geo() {
+  sed -n "/^geo \\\$$1 {/,/^}/s/^  \(.*\) 1;\$/\1/p" "${MCLOUD}/configuration/stf-proxy/mdm/http-mdm.conf"
 }
 
 # mode <file>: the permissions of a file of the copy, as ls shows them (-rw-------)
@@ -148,9 +154,10 @@ check "the values are the ones of mdm.env" "$(value mdm.env MYSQL_PASSWORD)" \
 for service in mcloud-mdm mcloud-mdm-nanohub mcloud-mdm-mysql mcloud-mdm-hmdm mcloud-mdm-postgres mcloud-mdm-hmdm-init; do
   check "the env file of ${service} is readable for its owner only" "-rw-------" "$(mode "configuration/mdm/env/${service}.env")"
 done
-check "the sites of stf-proxy: the valid addresses" "  203.0.113.10 1;
-  198.51.100.0/24 1;
-  2001:db8::/32 1;" "$(grep ' 1;$' "${MCLOUD}/${PROXY}/http-mdm.conf")"
+check "the sites of stf-proxy: the valid addresses" "203.0.113.10
+198.51.100.0/24
+2001:db8::/32" "$(geo mdm_device_site)"
+check "the paths of the nodes: the sites only by default" "$(geo mdm_device_site)" "$(geo mdm_node_site)"
 check "the locations of stf-proxy are readable for their owner only" "-rw-------" "$(mode "${PROXY}/server-mdm.conf")"
 locations="$(cat "${MCLOUD}/${PROXY}/server-mdm.conf")"
 check_contains "stf-proxy calls mcloud-mdm with the enrollment token" "proxy_set_header Authorization \"Bearer ${token}\";" "$locations"
@@ -163,7 +170,7 @@ forwarded() {
   printf '%s:%s:%s' "$(grep -cF "X-Forwarded-Proto \$forwarded_proto;" <<< "$1")" \
     "$(grep -cF "X-Forwarded-For \$remote_addr;" <<< "$1")" "$(grep -cF "X-Real-IP \$remote_addr;" <<< "$1")"
 }
-check "every location of the MDM sends the scheme and the address of stf-proxy" "5:5:5" "$(forwarded "$locations")"
+check "every location of the MDM sends the scheme and the address of stf-proxy" "6:6:6" "$(forwarded "$locations")"
 check_not_contains "no forwarding header of a client reaches the MDM" "\$http_x_" "$locations"
 check_not_contains "no forwarding header of a client is added to" "proxy_add_x_forwarded_for" "$locations"
 check_not_contains "the admin UI is not published by default" "/mcloud/mdm/" "$locations"
@@ -357,7 +364,7 @@ check_contains "MDM_ADMIN_PUBLIC=true publishes the admin UI for the admins of S
   "$(cat "${MCLOUD}/${PROXY}/server-mdm.conf")"
 check_contains "stf-proxy calls the admin UI with the admin token" \
   "proxy_set_header Authorization \"Bearer ${admin_token}\";" "$(cat "${MCLOUD}/${PROXY}/server-mdm.conf")"
-check "the admin UI gets the scheme and the address of stf-proxy too" "6:6:6" \
+check "the admin UI gets the scheme and the address of stf-proxy too" "7:7:7" \
   "$(forwarded "$(cat "${MCLOUD}/${PROXY}/server-mdm.conf")")"
 setting MDM_SITE_ADDRESSES ""
 check_contains "no address is reported" "MDM_SITE_ADDRESSES of .env has no address" "$(zbr "" start)"
@@ -367,6 +374,52 @@ reset_calls
 zbr "" start > /dev/null
 check "adb-relay and the MDM" "compose|--profile|adb-relay|--profile|mdm|up|-d" "$(compose_calls)"
 setting ADB_RELAY false
+
+section "a node on the server"
+setting MDM_ADMIN_PUBLIC false
+setting MDM_SITE_ADDRESSES "203.0.113.10"
+printf '172.18.0.1 fd00:18::1 \n' > "${WORK}/gateways"
+zbr "" start > /dev/null
+check "MDM_SERVER_NODE is false in .env.original" "false" "$(sed -n 's/^MDM_SERVER_NODE=//p' "${REPO}/.env.original")"
+check "off: the gateway of infra reaches nothing" "203.0.113.10" "$(geo mdm_node_site)"
+setting MDM_SERVER_NODE true
+reset_calls
+output="$(zbr "" start)"
+check "on: the paths of the nodes for the sites and the gateways of infra" "203.0.113.10
+172.18.0.1
+fd00:18::1" "$(geo mdm_node_site)"
+check "on: the paths of the devices for the sites only" "203.0.113.10" "$(geo mdm_device_site)"
+check_contains "a running stf-proxy reads the gateways" "exec|stf-proxy|nginx|-s|reload" "$(calls docker)"
+check_not_contains "a gateway is no problem" "MDM_SERVER_NODE" "$output"
+# site_of <location>: the geo the location of stf-proxy that starts so checks
+site_of() {
+  awk -v start="location $1" 'index($0, start) == 1 { found = 1 } found && /if \(\$mdm_/ { print $2; exit }' \
+    "${MCLOUD}/${PROXY}/server-mdm.conf" | tr -d '($'
+}
+for location in '~ ^/(mdm|checkin)$' '= /scep' '~ ^/hmdm/'; do
+  check "${location}: the sites of the devices" "mdm_device_site" "$(site_of "$location")"
+done
+check "the paths of the nodes: the sites of the nodes" "mdm_node_site" \
+  "$(site_of '~ ^/(mdm/(enroll|status|release)|android/(enroll|status|release))$')"
+check "the agent APK: the sites of the nodes" "mdm_node_site" "$(site_of '= /android/agent.apk')"
+check "MQTT: the sites only" "    allow 203.0.113.10;
+    deny all;" "$(grep -E '^ +(allow|deny) ' "${MCLOUD}/configuration/mdm/mqtt.conf")"
+setting MDM_SITE_ADDRESSES "203.0.113.10,172.18.0.1"
+zbr "" start > /dev/null
+check "a gateway of MDM_SITE_ADDRESSES once" "203.0.113.10
+172.18.0.1
+fd00:18::1" "$(geo mdm_node_site)"
+setting MDM_SITE_ADDRESSES "203.0.113.10"
+: > "${WORK}/gateways"
+output="$(zbr "" start)"
+check_contains "no gateway of infra is reported" "MDM_SERVER_NODE=true, but the docker network infra has no gateway" "$output"
+check "no gateway: the sites only" "203.0.113.10" "$(geo mdm_node_site)"
+check_not_contains "the setup does not report it: start creates infra" "MDM_SERVER_NODE" "$(zbr "$SETUP_ANSWERS" setup)"
+setting MDM_SERVER_NODE yes
+check_contains "an invalid MDM_SERVER_NODE is reported" \
+  "MDM_SERVER_NODE of .env is 'yes', not true or false: a node on this server does not reach the MDM" "$(zbr "" start)"
+setting MDM_SERVER_NODE false
+rm -f "${WORK}/gateways"
 
 section "stop, down, the MDM off, shutdown"
 reset_calls
