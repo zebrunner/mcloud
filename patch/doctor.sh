@@ -819,12 +819,50 @@ doctor_wireguard() {
   done <<< "$nodes"
 }
 
-# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents and their setup
+# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents and their setup, a node on this server
 doctor_mdm() {
   ui_section "MDM" "" "README.md#mdm"
   doctor_mdm_binding
   doctor_mdm_android
   doctor_mdm_legacy_setup
+  doctor_mdm_server_node
+}
+
+# doctor_mdm_server_node: MDM_SERVER_NODE, the paths of the nodes of the MDM for the gateway of the docker network infra,
+# the address of the calls of a node on this server (README.md#devices-on-the-mcloud-server)
+doctor_mdm_server_node() {
+  local value gateways gateway missing=""
+  value="$(doctor_value .env MDM_SERVER_NODE)"
+  case "$value" in
+  "" | false) return 0 ;;
+  true) ;;
+  *)
+    doctor_fail "MDM_SERVER_NODE of .env is '${value}', not true or false: a node on this server does not reach the MDM." \
+      "set it to true or false, then ./zebrunner.sh restart"
+    return 0
+    ;;
+  esac
+  gateways="$(docker network inspect infra --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2> /dev/null | xargs)"
+  for gateway in $gateways; do
+    if ! grep -qxF "  ${gateway} 1;" configuration/stf-proxy/mdm/http-mdm.conf 2> /dev/null; then
+      missing="${missing:+${missing} }${gateway}"
+    fi
+  done
+  if [[ -z "$gateways" ]]; then
+    doctor_fail "MDM_SERVER_NODE=true, but the docker network infra has no gateway: a node on this server does not reach the MDM." \
+      "./zebrunner.sh start creates the network infra"
+  elif [[ -n "$missing" ]]; then
+    doctor_fail "MDM_SERVER_NODE=true, but stf-proxy refuses the gateway ${missing} of the docker network infra (it changed since the last start): a node on this server does not reach the MDM." \
+      "./zebrunner.sh start writes it"
+  else
+    doctor_ok "MDM_SERVER_NODE=true: a node on this server reaches the paths of the nodes of the MDM from the gateway ${gateways} of the docker network infra"
+  fi
+  # docker-proxy gives a container of an IPv4-only network the IPv6 clients of its published ports from the gateway
+  if command -v ip > /dev/null 2>&1 && ip -6 addr show scope global 2> /dev/null | grep -q 'inet6 ' &&
+    [[ "$(docker network inspect infra --format '{{.EnableIPv6}}' 2> /dev/null)" != "true" ]]; then
+    doctor_warn "MDM_SERVER_NODE=true and this server has a global IPv6 address: docker-proxy may give stf-proxy the IPv6 clients of STF_PORT from the gateway of the docker network infra too, and then they reach the paths of the nodes of the MDM (still with a node token) from any site." \
+      "close STF_PORT to IPv6 in the firewall of the server, or MDM_SERVER_NODE=false (README.md#devices-on-the-mcloud-server)"
+  fi
 }
 
 # doctor_mdm_legacy_setup: MDM_ANDROID_LEGACY_SETUP, the setup of the Android agents with their secret in a command line
