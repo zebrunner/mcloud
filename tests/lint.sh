@@ -123,6 +123,23 @@ if [[ -d .github/gallery ]]; then
     done)"
 fi
 
+# the documentation whose change alone does not run the tests again (README.md#the-tested-trees of mcloud-conventions):
+# only the patterns of the documentation, and no file of the tests is left out of the key of the code
+if [[ -f .github/tested-tree-ignore ]]; then
+  section "tested tree"
+  patterns="$(sed -E 's/#.*//; s/[[:space:]]//g' .github/tested-tree-ignore | grep -v '^$')"
+  check "the patterns of .github/tested-tree-ignore are documentation (CONVENTIONS.md#yaml-and-github-actions)" "" \
+    "$(grep -vxE '\*\*/\*\.md|docs/\*\*|LICENSE|\.github/gallery/\*\*' <<< "$patterns" | sed 's/^/not a pattern of the documentation: /')"
+  if git rev-parse --git-dir > /dev/null 2>&1; then
+    check "no file of tests/ is left out of the key of the code" "" \
+      "$(while IFS= read -r pattern; do
+        [[ -z "$pattern" ]] || git ls-files -- ":(top,glob)${pattern}"
+      done <<< "$patterns" | grep '^tests/' | sed 's/^/left out of the key: /')"
+  else
+    skip_check "no file of tests/ is left out of the key of the code" "not a git checkout"
+  fi
+fi
+
 section "version"
 if [[ -n "$version_file" ]]; then
   # one line, the version only: the tag of the next release (CONVENTIONS.md#versions)
