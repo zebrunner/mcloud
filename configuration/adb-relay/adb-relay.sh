@@ -20,6 +20,8 @@ RELAY_PATH="/api/v1/nodes/relay"
 PROC="${PROC:-/proc}"
 # a reload is checked so many times, half a second apart, before it counts as failed
 RELOAD_CHECKS="${RELOAD_CHECKS:-10}"
+# the connections of one client address at a time without a valid ADB_RELAY_CLIENT_CONNECTIONS
+CLIENT_CONNECTIONS_DEFAULT=64
 
 #### Helpers
 
@@ -142,18 +144,28 @@ reload_nginx() {
   return 1
 }
 
-# servers_of <resolvers> [<proxy protocol>] [<addresses>]: the servers of nginx of the relay lines of relay_devices
-# (stdin), the resolvers (of /etc/resolv.conf) for the nodes given by name; with the proxy protocol `true` the node gets
-# the address of the client in a PROXY protocol header first (its allowlist checks it, ADB_RELAY_PROXY_PROTOCOL); with
-# the addresses (listen_addresses, separated by spaces) nginx listens on them only, on every address otherwise
+# client_connections <value>: the connections of one client address at a time of ADB_RELAY_CLIENT_CONNECTIONS, 0 for no
+# limit; fails for another value than a number up to 99999
+client_connections() {
+  [[ "$1" =~ ^(0|[1-9][0-9]{0,4})$ ]] || return 1
+  echo "$1"
+}
+
+# servers_of <resolvers> [<proxy protocol>] [<addresses>] [<client connections>]: the servers of nginx of the relay
+# lines of relay_devices (stdin), the resolvers (of /etc/resolv.conf) for the nodes given by name; with the proxy
+# protocol `true` the node gets the address of the client in a PROXY protocol header first (its allowlist checks it,
+# ADB_RELAY_PROXY_PROTOCOL); with the addresses (listen_addresses, separated by spaces) nginx listens on them only, on
+# every address otherwise; with the client connections (client_connections, not 0) one client address has so many
+# connections to the relay at a time (the zone adb_relay_clients of nginx.conf: all the ports together)
 servers_of() {
-  awk -v resolvers="$1" -v proxy_protocol="${2:-false}" -v addresses="${3:-}" '
+  awk -v resolvers="$1" -v proxy_protocol="${2:-false}" -v addresses="${3:-}" -v connections="${4:-0}" '
     BEGIN { FS = "|"; address_count = split(addresses, address_list, " ") }
     $1 == "relay" {
       print "# " $4 " of " $5
       print "server {"
       if (address_count == 0) print "  listen " $2 " so_keepalive=on;"
       for (k = 1; k <= address_count; k++) print "  listen " address_list[k] ":" $2 " so_keepalive=on;"
+      if (connections + 0 > 0) print "  limit_conn adb_relay_clients " connections ";"
       if ($3 !~ /^[0-9.]+$/ && resolvers != "") print "  resolver " resolvers " valid=30s ipv6=off;"
       if (proxy_protocol == "true") print "  proxy_protocol on;"
       print "  proxy_pass " $3 ":$server_port;"
@@ -204,7 +216,7 @@ sync_devices() {
   # AUTO_CONF has the servers nginx runs: its devices keep their ports, the ports of other programs are not taken
   report="$(relay_devices "$relay_first" "$relay_last" "$reserved_ports" \
     "$(ports_of other "$relay_addresses" 2> /dev/null)" "$(relayed_of <<< "$previous")" <<< "$devices")"
-  conf="$(servers_of "$resolvers" "$proxy_protocol" "$relay_addresses" <<< "$report")"
+  conf="$(servers_of "$resolvers" "$proxy_protocol" "$relay_addresses" "$client_limit" <<< "$report")"
   if [[ "$conf" != "$previous" ]]; then
     printf '%s\n' "$conf" > "$AUTO_CONF"
     if ! nginx -t -q 2> /dev/null; then
@@ -289,13 +301,21 @@ main() {
   elif [[ "${ADB_RELAY_PROXY_PROTOCOL:-true}" != "true" ]]; then
     log "WARN" "ADB_RELAY_PROXY_PROTOCOL '${ADB_RELAY_PROXY_PROTOCOL}' is neither true nor false: the relay sends the PROXY protocol header."
   fi
+  # the connections of one client address at a time: a flood of one address does not take the connections of nginx
+  # from the others; an invalid value keeps the default limit
+  if ! client_limit="$(client_connections "${ADB_RELAY_CLIENT_CONNECTIONS:-${CLIENT_CONNECTIONS_DEFAULT}}")"; then
+    client_limit="$CLIENT_CONNECTIONS_DEFAULT"
+    log "WARN" "ADB_RELAY_CLIENT_CONNECTIONS '${ADB_RELAY_CLIENT_CONNECTIONS}' is not a number of connections (0-99999): one client address has ${client_limit} connections at a time (README.md#remote-debug-through-the-adb-relay)."
+  elif [[ "$client_limit" == "0" ]]; then
+    log "WARN" "ADB_RELAY_CLIENT_CONNECTIONS is 0: one client address may take every connection of the relay (README.md#remote-debug-through-the-adb-relay)."
+  fi
   # stf-proxy on the published port of the host: the scheme of STF_URL is the one of stf-proxy (README.md#https)
   stf_api="${STF_URL%%://*}://127.0.0.1:${STF_PORT}"
   reserved_ports="$(reserved_of)"
   resolvers="$(awk '$1 == "nameserver" { printf "%s%s", sep, ($2 ~ /:/ ? "[" $2 "]" : $2); sep = " " }' /etc/resolv.conf)"
   last_error=""
   last_report="none"
-  log "INFO" "Relays the remote debug ports of the Android devices of the nodes of STF (${stf_api}) in ADB_RELAY_PORTS '${ADB_RELAY_PORTS:-any}' on ${relay_addresses:-every address of the server}, read every ${interval} seconds, the PROXY protocol header to the nodes: ${proxy_protocol}."
+  log "INFO" "Relays the remote debug ports of the Android devices of the nodes of STF (${stf_api}) in ADB_RELAY_PORTS '${ADB_RELAY_PORTS:-any}' on ${relay_addresses:-every address of the server}, read every ${interval} seconds, the PROXY protocol header to the nodes: ${proxy_protocol}, the connections of one client address at a time: ${client_limit/#0/unlimited}."
 
   mkdir -p "$(dirname "$AUTO_CONF")"
   : > "$AUTO_CONF"
