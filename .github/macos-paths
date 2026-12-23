@@ -1,0 +1,15 @@
+# The files of the macOS tests (`make test`): zebrunner.sh, what it sources and reads, the scripts of configuration and
+# patch, the tests, the Makefile and the workflow. Extended regular expressions matched from the start of a path, one a
+# line; the job changes of a pull request and macos-gate of a merge group read them (README.md#the-macos-tests of
+# mcloud-conventions)
+zebrunner\.sh
+Makefile
+\.env\.original
+variables\.env\.original
+docker-compose\.yml
+backup/
+configuration/
+patch/
+tests/[^/]+\.sh
+tests/fixtures/
+\.github/workflows/ci\.yml
