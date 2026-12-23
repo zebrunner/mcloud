@@ -70,6 +70,24 @@ mcloud() {
   bash "${MCLOUD}/zebrunner.sh" "$@" >> "${LOGS}/mcloud.log" 2>&1
 }
 
+# mcloud_check <description> <command>: a check of mcloud <command>; a failure shows the errors of the log and the
+# listeners of the port 443 of stf-proxy with their processes (a port taken on the machine fails docker compose up)
+mcloud_check() {
+  local pid
+  if mcloud "$2"; then
+    pass "$1"
+    return
+  fi
+  fail "$1" "mcloud $2 failed" "$(
+    grep -E 'Error|already in use' "${LOGS}/mcloud.log" | tail -n 3
+    echo "the listeners of the port 443:"
+    sudo -n ss -Hltnp 'sport = :443' 2>&1
+    for pid in $(sudo -n ss -Hltnp 'sport = :443' 2> /dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+      ps -o pid=,etimes=,unit=,args= -p "$pid"
+    done
+  )"
+}
+
 # curl: the certificate of stf-proxy is a self-signed one of this run
 curl() {
   command curl -k "$@"
@@ -169,7 +187,7 @@ printf 'https\n%s\n443\ny\nadmin\nadmin@zebrunner.com\ny\nmock\nn\n' "$HOST_IP" 
 check "setup" "0" "$?"
 # the node is on this machine: the ports of MCloud on its address, the host of the join string
 sed -i.bak "s/^AGENTS_ADDRESS=.*/AGENTS_ADDRESS=${HOST_IP}/" "${MCLOUD}/.env"
-run_check "start" mcloud start
+mcloud_check "start" start
 SIGN_IN="$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_BASIC_AUTH_USERNAME):$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_BASIC_AUTH_PASSWORD)"
 ADMIN_SIGN_IN="$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_ADMIN_BASIC_AUTH_USERNAME):$(value "${MCLOUD}/variables.env" STF_AUTH_MOCK_ADMIN_BASIC_AUTH_PASSWORD)"
 run_check "STF answers through stf-proxy" wait_for 300 stf_up
@@ -178,7 +196,7 @@ STF_TOKEN="$(curl -s -b "${WORK}/cookies" --max-time 10 -H "X-XSRF-TOKEN: $(xsrf
   "${URL}/api/v1/user/accessTokens?title=grid" | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"]["id"])')"
 check "an access token of STF for the grid" "true" "$([[ ${#STF_TOKEN} -ge 32 ]] && echo true || echo false)"
 sed -i.bak "s/^STF_TOKEN=.*/STF_TOKEN=${STF_TOKEN}/" "${MCLOUD}/variables.env"
-run_check "MCloud restarts with STF_TOKEN" mcloud restart
+mcloud_check "MCloud restarts with STF_TOKEN" restart
 run_check "STF answers after the restart" wait_for 300 stf_up
 [[ "$FAILED" -eq 0 ]] || finish
 
