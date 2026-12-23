@@ -160,6 +160,19 @@ server {
   proxy_protocol on;
   proxy_pass 192.168.77.2:$server_port;
 }' "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" true "192.0.2.10 198.51.100.10")"
+# shellcheck disable=SC2016 # $server_port of nginx
+check "the connections of one client address at a time (ADB_RELAY_CLIENT_CONNECTIONS)" '# a of n1
+server {
+  listen 7405 so_keepalive=on;
+  limit_conn adb_relay_clients 64;
+  resolver 10.0.0.53 valid=30s ipv6=off;
+  proxy_protocol on;
+  proxy_pass node-1.example.com:$server_port;
+}' "$(device a n1 node-1.example.com 7405 | relay_devices 1024 65535 "" | servers_of "10.0.0.53" true "" 64)"
+check_not_contains "no limit of the connections of a client with 0" "limit_conn" \
+  "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" true "" 0)"
+check "the relayed devices of the servers with a limit" "7405/a/n1" \
+  "$(device a n1 192.168.77.2 7405 | relay_devices 1024 65535 "" | servers_of "" true "" 64 | relayed_of)"
 
 section "the ports of the server"
 # shellcheck disable=SC2016 # $server_port of nginx
@@ -276,6 +289,15 @@ check "an address without the leading zeros" "10.1.2.3" "$(listen_addresses "010
 for value in 0.0.0.0 192.0.2 192.0.2.256 relay.example.com "::1" "192.0.2.10/24" "192.0.2.10:7400" "*"; do
   check "'${value}' is not an address to listen on" "1" "$(
     listen_addresses "192.0.2.10,${value}" > /dev/null
+    echo "$?"
+  )"
+done
+for value in 0 1 64 99999; do
+  check "'${value}' connections of a client" "$value" "$(client_connections "$value")"
+done
+for value in "" -1 010 100000 many "64 "; do
+  check "'${value}' is not a number of connections of a client" "1" "$(
+    client_connections "$value" > /dev/null
     echo "$?"
   )"
 done

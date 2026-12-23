@@ -2,8 +2,9 @@
 # Tests of the MDM in nginx (README.md#mdm): the locations patch/mdm.sh writes for stf-proxy in the configuration
 # ./zebrunner.sh setup writes, and the MQTT proxy, with stand-ins of stf-api, mcloud-mdm, NanoHUB and Headwind MDM (nginx
 # too): the paths of the devices and of the nodes, the node token checked by stf-api and the enrollment token sent to
-# mcloud-mdm, the paths of Headwind MDM, the admin UI and the addresses of the sites. The containers have fixed names and
-# use the ports 18093 and 18443 of the host.
+# mcloud-mdm, the paths of Headwind MDM, the admin UI, the addresses of the sites and a node on the server (stf-proxy in
+# the network infra, as in docker-compose.yml). The containers have fixed names and use the ports 18093 and 18443 of the
+# host.
 source "$(dirname "$0")/lib.sh"
 
 require_cmd docker
@@ -19,13 +20,18 @@ URL="http://127.0.0.1:18093"
 NGINX="nginx:$(sed -n 's/^TAG_NGINX=//p' "${REPO}/.env.original")"
 copy_repo "$MCLOUD"
 mkdir -p "$FAKE"
+network_created=""
+docker network inspect infra > /dev/null 2>&1 || network_created=1
 
-# cleanup: removes the containers and the network of the test
+# cleanup: removes the containers and the networks of the test
 # the EXIT trap of tests/lib.sh runs it
 # shellcheck disable=SC2329
 cleanup() {
   docker rm -f mdm-proxy-test mdm-proxy-test-mqtt mdm-proxy-test-fake mdm-proxy-test-hmdm > /dev/null 2>&1
   docker network rm mdm-proxy-test > /dev/null 2>&1
+  if [[ -n "$network_created" ]]; then
+    docker network rm infra > /dev/null 2>&1
+  fi
 }
 
 # http_code <path> [curl arguments...]: the HTTP status of a request to stf-proxy
@@ -40,6 +46,12 @@ body() {
   local path="$1"
   shift
   curl -s --max-time 10 "$@" "${URL}${path}"
+}
+
+# server_call <curl arguments...>: curl of this server itself (a container in the network of the host) to stf-proxy:
+# docker gives stf-proxy such a connection from the gateway of its network infra, as the calls of a node on the server
+server_call() {
+  docker run --rm --network host "$NGINX" curl -s --max-time 10 "$@"
 }
 
 # mqtt: what the MQTT proxy relays over TLS from the stand-in of Headwind MDM
@@ -62,7 +74,8 @@ wait_for() {
   done
 }
 
-# write_mdm_of <addresses> <admin public>: the files of the MDM in the copy for these settings, by patch/mdm.sh
+# write_mdm_of <addresses> <admin public> [<server node>]: the files of the MDM in the copy for these settings, by
+# patch/mdm.sh
 write_mdm_of() {
   (
     cd "$MCLOUD" || exit 1
@@ -76,6 +89,7 @@ write_mdm_of() {
     set_line .env "MDM_ENABLED=true"
     set_line .env "MDM_SITE_ADDRESSES=$1"
     set_line .env "MDM_ADMIN_PUBLIC=$2"
+    set_line .env "MDM_SERVER_NODE=${3:-false}"
     write_mdm > /dev/null
   )
 }
@@ -141,8 +155,11 @@ run_check "the stand-ins of stf-api, mcloud-mdm and NanoHUB" docker run -d --nam
 run_check "the stand-in of Headwind MDM" docker run -d --name mdm-proxy-test-hmdm --network mdm-proxy-test \
   --network-alias mcloud-mdm-hmdm -v "${FAKE}/hmdm.conf:/etc/nginx/nginx.conf:ro" "$NGINX"
 run_check "nginx -t of stf-proxy with the MDM" docker run --rm --network mdm-proxy-test "${proxy_volumes[@]}" "$NGINX" nginx -t
-run_check "stf-proxy" docker run -d --name mdm-proxy-test --network mdm-proxy-test -p 127.0.0.1:18093:80 \
-  "${proxy_volumes[@]}" "$NGINX"
+# in infra first, as in docker-compose.yml: the network of its published port
+docker network inspect infra > /dev/null 2>&1 || docker network create infra > /dev/null
+run_check "stf-proxy" docker create --name mdm-proxy-test --network infra -p 127.0.0.1:18093:80 "${proxy_volumes[@]}" "$NGINX"
+run_check "stf-proxy in the network of the stand-ins" docker network connect mdm-proxy-test mdm-proxy-test
+run_check "stf-proxy starts" docker start mdm-proxy-test
 run_check "the MQTT proxy" docker run -d --name mdm-proxy-test-mqtt --network mdm-proxy-test -p 127.0.0.1:18443:31443 \
   "${mqtt_volumes[@]}" "$NGINX"
 run_check "stf-proxy answers" wait_for 30 curl -sf --max-time 2 "${URL}/scep"
@@ -235,5 +252,30 @@ for path in /mdm /checkin /scep /android/agent.apk '/mdm/enroll?udid=u1' /hmdm/r
 done
 check "MQTT is refused to another address" "" "$(mqtt)"
 check "STF is not changed" "stf /" "$(body /)"
+
+section "a node on the server"
+check "MDM_SERVER_NODE=false: a call of this server is refused" "403" \
+  "$(server_call -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer good-node' "${URL}/mdm/status?udid=u1")"
+write_mdm_of "203.0.113.10" false true
+gateway="$(docker network inspect infra --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | cut -d ' ' -f 1)"
+# the variable of nginx in a sed program
+# shellcheck disable=SC2016
+check_contains "the paths of the nodes take the gateway of infra" "  ${gateway} 1;" \
+  "$(sed -n '/^geo \$mdm_node_site {/,/^}/p' "${MCLOUD}/configuration/stf-proxy/mdm/http-mdm.conf")"
+run_check "stf-proxy reads the new locations" docker exec mdm-proxy-test nginx -s reload
+sleep 1
+for path in '/mdm/status?udid=u1' '/android/enroll?serial=s1' '/android/release?serial=s1'; do
+  check "${path%%\?*} for the node on the server" "mdm GET ${path} authorization=[Bearer ${TOKEN}] node=[node-a]" \
+    "$(server_call -H 'Authorization: Bearer good-node' "${URL}${path}")"
+done
+check "the node on the server gets the agent APK" "mdm GET /android/agent.apk authorization=[]" "$(server_call "${URL}/android/agent.apk")"
+check "the node token is still checked" "401" "$(server_call -o /dev/null -w '%{http_code}' "${URL}/mdm/status?udid=u1")"
+for path in /mdm /checkin /scep /hmdm/rest/public/sync/info; do
+  check "${path}, a path of the devices, is refused to the server" "403" \
+    "$(server_call -o /dev/null -w '%{http_code}' -X POST "${URL}${path}")"
+done
+check "another address is refused to the paths of the nodes" "403" \
+  "$(docker run --rm --network mdm-proxy-test "$NGINX" curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+    -H 'Authorization: Bearer good-node' 'http://mdm-proxy-test/mdm/status?udid=u1')"
 
 finish

@@ -1657,6 +1657,7 @@ check_adb_relay_auto() {
   local addresses
   local seconds
   local proxy_protocol
+  local connections
   adb_relay=""
   auto="$(sed -n 's/^ADB_RELAY=//p' .env)"
   case "$auto" in
@@ -1683,6 +1684,12 @@ check_adb_relay_auto() {
   seconds="$(sed -n 's/^ADB_RELAY_SYNC_SECONDS=//p' .env)"
   if [[ -n "$seconds" && ! "$seconds" =~ ^[1-9][0-9]*$ ]]; then
     echo_warning "ADB_RELAY_SYNC_SECONDS of .env '${seconds}' is not a number of seconds: adb-relay reads the devices every 300 seconds."
+  fi
+  connections="$(sed -n 's/^ADB_RELAY_CLIENT_CONNECTIONS=//p' .env)"
+  if [[ "$connections" == "0" ]]; then
+    echo_warning "ADB_RELAY_CLIENT_CONNECTIONS of .env is 0: one client address may take every connection of adb-relay from the other users (README.md#remote-debug-through-the-adb-relay)."
+  elif [[ -n "$connections" && ! "$connections" =~ ^[1-9][0-9]{0,4}$ ]]; then
+    echo_warning "ADB_RELAY_CLIENT_CONNECTIONS of .env '${connections}' is not a number of connections (0-99999): adb-relay takes 64 connections of one client address at a time."
   fi
   proxy_protocol="$(sed -n 's/^ADB_RELAY_PROXY_PROTOCOL=//p' .env)"
   case "$proxy_protocol" in
@@ -1824,7 +1831,7 @@ trusted_proxy_addresses() {
     if [[ "$address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$ || "$address" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(/[0-9]{1,3})?$ ]]; then
       echo "$address"
     else
-      echo_warning "'${address}' of TRUSTED_PROXY_ADDRESSES of .env is not an address (10.0.0.5 or 172.18.0.0/16): skipped." >&2
+      echo_warning "'${address}' of TRUSTED_PROXY_ADDRESSES of .env is not an address (10.0.0.5 or 10.0.0.4/30): skipped." >&2
     fi
   done
 }

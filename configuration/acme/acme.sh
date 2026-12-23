@@ -243,8 +243,10 @@ obtain() {
   elif install_pair "$crt" "$key"; then
     # one copy of the key: the one of stf-proxy
     rm -rf "$work" "${lego_dir}/certificates/${name}.key"
-    # the validity of the certificates of the CA: ACME_RENEW_DAYS not shorter than it would renew at every check
-    days_left "${SSL_DIR}/ssl.crt" > "${DATA_DIR}/validity-days"
+    # the validity of the certificates of the CA: ACME_RENEW_DAYS not shorter than it would renew at every check;
+    # written next to the file and renamed over it, so a reader never sees it empty
+    days_left "${SSL_DIR}/ssl.crt" > "${DATA_DIR}/.validity-days.new" &&
+      mv -f "${DATA_DIR}/.validity-days.new" "${DATA_DIR}/validity-days"
     if [[ "$(renew_days)" != "$(seconds "${ACME_RENEW_DAYS:-}" 30)" ]]; then
       log "WARN" "ACME_RENEW_DAYS ${ACME_RENEW_DAYS} is not shorter than the $(cat "${DATA_DIR}/validity-days") days of the new certificate: it is renewed $(renew_days) days before its expiry instead, set a shorter ACME_RENEW_DAYS in .env (README.md#acme)."
     fi

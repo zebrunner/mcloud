@@ -213,6 +213,16 @@ doctor_settings() {
     else
       doctor_ok "adb-relay relays the remote debug ports ${value} (the ports of MCloud excluded)"
     fi
+    value="$(doctor_value .env ADB_RELAY_CLIENT_CONNECTIONS)"
+    if [[ "$value" == "0" ]]; then
+      doctor_warn "ADB_RELAY_CLIENT_CONNECTIONS=0: one client address may take every connection of adb-relay from the other users." \
+        "set ADB_RELAY_CLIENT_CONNECTIONS of .env to the most adb sessions of one address (64 by default), then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
+    elif [[ -n "$value" && ! "$value" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      doctor_warn "ADB_RELAY_CLIENT_CONNECTIONS of .env '${value}' is not a number of connections: adb-relay takes 64 connections of one client address at a time." \
+        "set ADB_RELAY_CLIENT_CONNECTIONS of .env to a number 1-99999 (0: no limit), then ./zebrunner.sh restart (README.md#remote-debug-through-the-adb-relay)"
+    else
+      doctor_ok "adb-relay takes ${value:-64} connections of one client address at a time"
+    fi
     value="$(doctor_value .env ADB_RELAY_ADDRESSES)"
     if ! valid_relay_addresses "$value"; then
       doctor_fail "ADB_RELAY_ADDRESSES of .env '${value}' is not a list of IPv4 addresses: adb-relay relays no device." \
@@ -333,7 +343,47 @@ doctor_settings() {
   else
     doctor_ok "The files with secrets are readable for their owner only"
   fi
+  doctor_trusted_proxies
   doctor_backup
+}
+
+# address_covered <address> <address or network>: the address is the other one or in its network (IPv4 with a prefix
+# length; IPv6 only as the same address)
+address_covered() {
+  local address network prefix size
+  if [[ "$1" != *:* ]] && address="$(wg_ip_int "$1")" && network="$(wg_ip_int "${2%/*}")"; then
+    prefix=32
+    if [[ "$2" == */* ]]; then
+      prefix="${2#*/}"
+    fi
+    [[ "$prefix" =~ ^[0-9]{1,2}$ ]] && ((10#$prefix <= 32)) || return 1
+    size=$((1 << (32 - 10#$prefix)))
+    ((address / size == network / size))
+  else
+    [[ "$(tr '[:upper:]' '[:lower:]' <<< "$1")" == "$(tr '[:upper:]' '[:lower:]' <<< "$2")" ]]
+  fi
+}
+
+# doctor_trusted_proxies: TRUSTED_PROXY_ADDRESSES of .env must not cover the gateway of the docker network infra: docker
+# gives stf-proxy every connection of this server and of the containers of its other networks to the published ports,
+# and the IPv6 clients docker-proxy forwards, from it (README.md#a-proxy-in-front-of-stf-proxy)
+doctor_trusted_proxies() {
+  local value entry gateway covered=""
+  value="$(doctor_value .env TRUSTED_PROXY_ADDRESSES)"
+  [[ -n "$value" ]] || return 0
+  for gateway in $(docker network inspect infra --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2> /dev/null); do
+    for entry in ${value//,/ }; do
+      if address_covered "$gateway" "$entry"; then
+        covered="${covered:+${covered}, }${entry} (the gateway ${gateway})"
+      fi
+    done
+  done
+  if [[ -n "$covered" ]]; then
+    doctor_warn "TRUSTED_PROXY_ADDRESSES of .env has ${covered} of the docker network infra: every connection of this server and of its other containers to the published ports of stf-proxy, and the IPv6 clients docker-proxy forwards, come from the gateway and set their own X-Forwarded-For and X-Forwarded-Proto (another client address for the MDM sites, the limits and the logs)." \
+      "set TRUSTED_PROXY_ADDRESSES of .env to the address of the proxy only, not a docker network, then ./zebrunner.sh start (README.md#a-proxy-in-front-of-stf-proxy)"
+  else
+    doctor_ok "TRUSTED_PROXY_ADDRESSES ${value}: the proxies in front of stf-proxy, not the gateway of the docker network infra"
+  fi
 }
 
 # doctor_backup: with BACKUP_AGE_RECIPIENTS of .env, its settings and the newest encrypted archive of backup
@@ -819,12 +869,50 @@ doctor_wireguard() {
   done <<< "$nodes"
 }
 
-# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents and their setup
+# doctor_mdm: the MDM: the binding of the nodes, the secrets of the Android agents and their setup, a node on this server
 doctor_mdm() {
   ui_section "MDM" "" "README.md#mdm"
   doctor_mdm_binding
   doctor_mdm_android
   doctor_mdm_legacy_setup
+  doctor_mdm_server_node
+}
+
+# doctor_mdm_server_node: MDM_SERVER_NODE, the paths of the nodes of the MDM for the gateway of the docker network infra,
+# the address of the calls of a node on this server (README.md#devices-on-the-mcloud-server)
+doctor_mdm_server_node() {
+  local value gateways gateway missing=""
+  value="$(doctor_value .env MDM_SERVER_NODE)"
+  case "$value" in
+  "" | false) return 0 ;;
+  true) ;;
+  *)
+    doctor_fail "MDM_SERVER_NODE of .env is '${value}', not true or false: a node on this server does not reach the MDM." \
+      "set it to true or false, then ./zebrunner.sh restart"
+    return 0
+    ;;
+  esac
+  gateways="$(docker network inspect infra --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2> /dev/null | xargs)"
+  for gateway in $gateways; do
+    if ! grep -qxF "  ${gateway} 1;" configuration/stf-proxy/mdm/http-mdm.conf 2> /dev/null; then
+      missing="${missing:+${missing} }${gateway}"
+    fi
+  done
+  if [[ -z "$gateways" ]]; then
+    doctor_fail "MDM_SERVER_NODE=true, but the docker network infra has no gateway: a node on this server does not reach the MDM." \
+      "./zebrunner.sh start creates the network infra"
+  elif [[ -n "$missing" ]]; then
+    doctor_fail "MDM_SERVER_NODE=true, but stf-proxy refuses the gateway ${missing} of the docker network infra (it changed since the last start): a node on this server does not reach the MDM." \
+      "./zebrunner.sh start writes it"
+  else
+    doctor_ok "MDM_SERVER_NODE=true: a node on this server reaches the paths of the nodes of the MDM from the gateway ${gateways} of the docker network infra"
+  fi
+  # docker-proxy gives a container of an IPv4-only network the IPv6 clients of its published ports from the gateway
+  if command -v ip > /dev/null 2>&1 && ip -6 addr show scope global 2> /dev/null | grep -q 'inet6 ' &&
+    [[ "$(docker network inspect infra --format '{{.EnableIPv6}}' 2> /dev/null)" != "true" ]]; then
+    doctor_warn "MDM_SERVER_NODE=true and this server has a global IPv6 address: docker-proxy may give stf-proxy the IPv6 clients of STF_PORT from the gateway of the docker network infra too, and then they reach the paths of the nodes of the MDM (still with a node token) from any site." \
+      "close STF_PORT to IPv6 in the firewall of the server, or MDM_SERVER_NODE=false (README.md#devices-on-the-mcloud-server)"
+  fi
 }
 
 # doctor_mdm_legacy_setup: MDM_ANDROID_LEGACY_SETUP, the setup of the Android agents with their secret in a command line

@@ -40,30 +40,47 @@ jobs:
 
   # the OS of the tests: zebrunner.sh runs on Linux and macOS servers; a macOS runner waits ~10 minutes for a 1 minute
   # job, so a pull request runs on macOS only when it changes a file of `make test` (the scripts, their settings and
-  # tests, this workflow); the pushes and the manual runs always do
+  # tests, this workflow); the pushes and the manual runs always do; the code that passed the macOS tests before does
+  # not ask for the runner again
   changes:
     needs: macos-gate
     # an error of the gate leaves the macOS runner in
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions: the records of the tested trees
+    permissions:
+      contents: read
+      actions: read
     outputs:
       os: ${{ steps.os.outputs.os }}
       macos: ${{ steps.os.outputs.macos }}
+      tested: ${{ steps.os.outputs.tested }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      # the macOS tests that passed on this code before are not run again (README.md#the-tested-trees of mcloud-conventions)
+      - id: tested
+        uses: zebrunner/mcloud-conventions/.github/actions/tested-tree@v1
+        with:
+          jobs: tests (macos-latest)
       - name: The OS of the tests
         id: os
         env:
           EVENT: ${{ github.event_name }}
           ATTESTED: ${{ needs.macos-gate.outputs.attested }}
+          TESTED: ${{ steps.tested.outputs.tested }}
         run: |
           macos=true
+          tested=false
           if [[ "$ATTESTED" == true ]]; then
             macos=false
             echo "::notice::the macOS tests of this commit are attested on a Mac (make attest-macos): the tests run on Linux only"
+          elif [[ "$TESTED" == true ]]; then
+            macos=false
+            tested=true
+            echo "::notice::the macOS tests passed on this code before (the tested trees): the tests run on Linux only"
           elif [[ "$EVENT" == pull_request ]]; then
             # the checkout is the merge commit of the pull request, its first parent the base branch
             files="$(git diff --name-only HEAD^1 HEAD)"
@@ -79,6 +96,7 @@ jobs:
             fi
           fi
           echo "macos=${macos}" >> "$GITHUB_OUTPUT"
+          echo "tested=${tested}" >> "$GITHUB_OUTPUT"
           if [[ "$macos" == true ]]; then
             echo 'os=["ubuntu-latest", "macos-latest"]' >> "$GITHUB_OUTPUT"
           else
@@ -94,18 +112,28 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
+    # actions: the records of the tested trees
+    permissions:
+      contents: read
+      actions: read
     # the verdict of the macOS runner for the job macos
     outputs:
       macos: ${{ steps.macos.outputs.result }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      # the code that passed the tests before is not tested again (README.md#the-tested-trees of mcloud-conventions)
+      - id: tested
+        uses: zebrunner/mcloud-conventions/.github/actions/tested-tree@v1
+        with:
+          jobs: tests (${{ matrix.os }})
       - name: Tests without docker (make test)
+        if: steps.tested.outputs.tested != 'true'
         run: make test
         env:
           JUNIT_DIR: ${{ runner.temp }}/junit
       - name: Tests report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tested.outputs.tested != 'true' }}
         uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         with:
           report_paths: ${{ runner.temp }}/junit/*.xml
@@ -114,12 +142,18 @@ jobs:
           detailed_summary: true
           require_tests: true
       - name: Upload tests JUnit XML
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tested.outputs.tested != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: junit-${{ matrix.os }}
           path: ${{ runner.temp }}/junit/
-      # every step of the macOS runner before passed
+      - uses: zebrunner/mcloud-conventions/.github/actions/tested-tree@v1
+        if: steps.tested.outputs.tested != 'true'
+        with:
+          mode: record
+          jobs: tests (${{ matrix.os }})
+          key: ${{ steps.tested.outputs.key }}
+      # every step of the macOS runner before passed (the tests, or they passed on this code before)
       - name: The macOS tests passed
         id: macos
         if: runner.os == 'macOS'
@@ -128,20 +162,28 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # id-token: the login to public.ecr.aws
+    # id-token: the login to public.ecr.aws; actions: the records of the tested trees
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
+      # the code that passed the tests before is not tested again (README.md#the-tested-trees of mcloud-conventions)
+      - id: tested
+        uses: zebrunner/mcloud-conventions/.github/actions/tested-tree@v1
+        with:
+          jobs: docker
       # the anonymous pulls of public.ecr.aws are limited to 1 per second per IP of the runners
       - uses: zebrunner/mcloud-conventions/.github/actions/ecr-public-login@v1
+        if: steps.tested.outputs.tested != 'true'
       - name: The services with the images of .env.original (make docker)
+        if: steps.tested.outputs.tested != 'true'
         run: make docker
         env:
           JUNIT_DIR: ${{ runner.temp }}/junit
       - name: Docker report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tested.outputs.tested != 'true' }}
         uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         with:
           report_paths: ${{ runner.temp }}/junit/*.xml
@@ -150,14 +192,20 @@ jobs:
           detailed_summary: true
           require_tests: true
       - name: Upload JUnit XML
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tested.outputs.tested != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: junit-docker
           path: ${{ runner.temp }}/junit/
+      - uses: zebrunner/mcloud-conventions/.github/actions/tested-tree@v1
+        if: steps.tested.outputs.tested != 'true'
+        with:
+          mode: record
+          jobs: docker
+          key: ${{ steps.tested.outputs.key }}
 
-  # the verdict of macOS for the release: the tests are attested on a Mac, not needed (a pull request without a file of
-  # the macOS tests) or passed on the macOS runner
+  # the verdict of macOS for the release: the tests are attested on a Mac, passed on this code before (the tested trees),
+  # not needed (a pull request without a file of the macOS tests) or passed on the macOS runner
   macos:
     needs: [macos-gate, changes, tests]
     if: ${{ always() }}
@@ -169,6 +217,7 @@ jobs:
           ATTESTED: ${{ needs.macos-gate.outputs.attested }}
           CHANGES: ${{ needs.changes.result }}
           MACOS: ${{ needs.changes.outputs.macos }}
+          TESTED: ${{ needs.changes.outputs.tested }}
           RUNNER: ${{ needs.tests.outputs.macos }}
         run: |
           if [[ "$ATTESTED" == true ]]; then
@@ -176,6 +225,8 @@ jobs:
           elif [[ "$CHANGES" != success ]]; then
             echo "::error::the job changes did not pass: the macOS tests are unknown"
             exit 1
+          elif [[ "$TESTED" == true ]]; then
+            echo "::notice::the macOS tests passed on this code before (README.md#the-tested-trees of mcloud-conventions)"
           elif [[ "$MACOS" != true ]]; then
             echo "::notice::no file of the macOS tests changed: no macOS tests are needed"
           elif [[ "$RUNNER" == success ]]; then
