@@ -225,7 +225,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `NODES_WG_PRIVATE_KEY` | made by `setup` and `start` | the private key of the [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes) (base64, as `wg genkey`): made with `NODES_WIREGUARD=true` when it is empty (openssl or `patch/curve_keygen.py`) and kept afterwards, also when the tunnel is turned off; no STF unit gets it, `wireguard` reads it from `configuration/wireguard/private-key`; a new key needs a new invite of every node |
 | `STF_NODES_API_URL` | `http://stf-api:3000` | the API of the nodes for the units without the database, called with `STF_STORAGE_TOKEN`: the triproxies read the keys of the nodes every 5 seconds, the storage checks the token of a node there and trusts a valid one 30 seconds (a refused one 5 seconds); `stf-proxy` refuses its internal routes (`/api/v1/zebrunner/nodes`) |
 
-More settings of STF (e.g. `STF_SESSION_TTL_SECONDS`, the lifetime of a session, or `STF_STORAGE_TEMP_DOWNLOAD_ALLOW`, the private networks the apps may be installed from by URL) are described in [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#configuration). The settings of the grid (e.g. `NODE_ALLOWED_NETWORKS`, `MAX_NEW_COMMAND_TIMEOUT`, `MCLOUD_LOG_LEVEL`) are described in [mcloud-grid](https://github.com/zebrunner/mcloud-grid#configuration), they go to `environment` of `mcloud-grid` in `docker-compose.yml`.
+More settings of STF (e.g. `STF_SESSION_TTL_SECONDS`, the lifetime of a session, `STF_STORAGE_TEMP_DOWNLOAD_ALLOW`, the private networks the apps may be installed from by URL, or `STF_PROCESSOR_LOW_BATTERY_THRESHOLD` and `STF_PROCESSOR_LOW_BATTERY_RELEASE`, `15` and `25` %, the [low battery](#devices-skipped-by-automation) of the devices) are described in [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#configuration). The settings of the grid (e.g. `NODE_ALLOWED_NETWORKS`, `MAX_NEW_COMMAND_TIMEOUT`, `MCLOUD_LOG_LEVEL`) are described in [mcloud-grid](https://github.com/zebrunner/mcloud-grid#configuration), they go to `environment` of `mcloud-grid` in `docker-compose.yml`.
 
 ### STF_TOKEN
 
@@ -604,6 +604,15 @@ They call the STF API through `stf-proxy` on `127.0.0.1:STF_PORT` of the server 
 - a status per check (`ok` or `FAIL` with its fix, `warn`) and the summary of them, e.g. `2 ok, 0 warn, 1 fail`.
 
 It exits with `1` and a hint when something is wrong: an unknown or revoked node, a node the grid has not seen, no device bound to the node (the devices register with the token of the node from its address, `docker logs stf-processor001` names the refused registrations), `stf-proxy` not running, a screen the server does not reach (the address of the invite is not the one the server reaches the node at, the firewall of the node, a public address inside the LAN, NAT hairpin). `./zebrunner.sh doctor` of mcloud-agent checks the same from the node with its token (`GET /api/v1/nodes/self`, limited by `stf-proxy` to 30 a minute per address): the enrollment, the address, the devices STF knows and the deployed devices that are missing in STF.
+
+### Devices skipped by automation
+
+STF tells why the grid does not take a free device:
+
+- `Low Battery` (orange): the device is charged below `STF_PROCESSOR_LOW_BATTERY_THRESHOLD` (`15` %) and is not low again once charged to `STF_PROCESSOR_LOW_BATTERY_RELEASE` (`25` %); the grid skips it, a user may still use it (its button tells the level). Set them in `variables.env` (added there, `setup` keeps them), then `./zebrunner.sh restart`; `0` turns the check off. A device that stays low does not charge: its cable, the port of its hub (`zebrunner-farm doctor usb-map` of [mcloud-agent](https://github.com/zebrunner/mcloud-agent)) or its battery.
+- `Unhealthy` (red) after a reservation it did not answer (STF answered `504`): STF marks it and sets it online again as soon as its unit answers, e.g. when an earlier reservation of the device ends; the grid skips it meanwhile. A device that stays so has a unit that hangs: `zebrunner-farm restart <device>` on its node. `Unhealthy` from appium of the node (no space left, an unfinished setup) or from an admin stays until the device is restarted or an admin changes it (`PUT /api/v1/devices/<serial>` with `{"status": "available"}` and the token of an admin).
+
+See [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#rest-api) for the API of the statuses.
 
 ### Revocation
 
