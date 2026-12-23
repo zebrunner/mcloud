@@ -343,7 +343,47 @@ doctor_settings() {
   else
     doctor_ok "The files with secrets are readable for their owner only"
   fi
+  doctor_trusted_proxies
   doctor_backup
+}
+
+# address_covered <address> <address or network>: the address is the other one or in its network (IPv4 with a prefix
+# length; IPv6 only as the same address)
+address_covered() {
+  local address network prefix size
+  if [[ "$1" != *:* ]] && address="$(wg_ip_int "$1")" && network="$(wg_ip_int "${2%/*}")"; then
+    prefix=32
+    if [[ "$2" == */* ]]; then
+      prefix="${2#*/}"
+    fi
+    [[ "$prefix" =~ ^[0-9]{1,2}$ ]] && ((10#$prefix <= 32)) || return 1
+    size=$((1 << (32 - 10#$prefix)))
+    ((address / size == network / size))
+  else
+    [[ "$(tr '[:upper:]' '[:lower:]' <<< "$1")" == "$(tr '[:upper:]' '[:lower:]' <<< "$2")" ]]
+  fi
+}
+
+# doctor_trusted_proxies: TRUSTED_PROXY_ADDRESSES of .env must not cover the gateway of the docker network infra: docker
+# gives stf-proxy every connection of this server and of the containers of its other networks to the published ports,
+# and the IPv6 clients docker-proxy forwards, from it (README.md#a-proxy-in-front-of-stf-proxy)
+doctor_trusted_proxies() {
+  local value entry gateway covered=""
+  value="$(doctor_value .env TRUSTED_PROXY_ADDRESSES)"
+  [[ -n "$value" ]] || return 0
+  for gateway in $(docker network inspect infra --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2> /dev/null); do
+    for entry in ${value//,/ }; do
+      if address_covered "$gateway" "$entry"; then
+        covered="${covered:+${covered}, }${entry} (the gateway ${gateway})"
+      fi
+    done
+  done
+  if [[ -n "$covered" ]]; then
+    doctor_warn "TRUSTED_PROXY_ADDRESSES of .env has ${covered} of the docker network infra: every connection of this server and of its other containers to the published ports of stf-proxy, and the IPv6 clients docker-proxy forwards, come from the gateway and set their own X-Forwarded-For and X-Forwarded-Proto (another client address for the MDM sites, the limits and the logs)." \
+      "set TRUSTED_PROXY_ADDRESSES of .env to the address of the proxy only, not a docker network, then ./zebrunner.sh start (README.md#a-proxy-in-front-of-stf-proxy)"
+  else
+    doctor_ok "TRUSTED_PROXY_ADDRESSES ${value}: the proxies in front of stf-proxy, not the gateway of the docker network infra"
+  fi
 }
 
 # doctor_backup: with BACKUP_AGE_RECIPIENTS of .env, its settings and the newest encrypted archive of backup

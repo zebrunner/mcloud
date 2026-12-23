@@ -98,7 +98,7 @@ TOKEN="$(printf 'a%.0s' $(seq 64))"
 # running, the admin token and one node with a reachable device
 healthy() {
   local secret public
-  rm -f "${WORK}"/docker-down "${WORK}"/no-network "${WORK}"/project-dir "${WORK}"/restarts "${WORK}"/closed-ports \
+  rm -f "${WORK}"/gateways "${WORK}"/docker-down "${WORK}"/no-network "${WORK}"/project-dir "${WORK}"/restarts "${WORK}"/closed-ports \
     "${WORK}"/mdm-logs "${WORK}"/mdm-logs-recent "${WORK}"/mdm-agents "${WORK}"/mdm-agents.status \
     "${MCLOUD}/configuration/stf-proxy/mdm/server-mdm.conf"
   echo 2.29.7 > "${WORK}/compose-version"
@@ -333,6 +333,29 @@ zbr doctor
 check_contains "an invalid ADB_RELAY_ADDRESSES fails" \
   "ADB_RELAY_ADDRESSES of .env '0.0.0.0' is not a list of IPv4 addresses: adb-relay relays no device." "$OUT"
 set_value .env ADB_RELAY_ADDRESSES ""
+healthy
+echo "172.18.0.1 fd00:18::1 " > "${WORK}/gateways"
+zbr doctor
+check_not_contains "no trusted proxy: nothing to check" "TRUSTED_PROXY_ADDRESSES" "$OUT"
+set_value .env TRUSTED_PROXY_ADDRESSES 10.0.0.5,172.18.0.7
+zbr doctor
+check_contains "the addresses of the proxies only" \
+  "TRUSTED_PROXY_ADDRESSES 10.0.0.5,172.18.0.7: the proxies in front of stf-proxy, not the gateway of the docker network infra" "$OUT"
+for value in 172.18.0.0/16 172.16.0.0/12 172.18.0.1 0.0.0.0/0; do
+  set_value .env TRUSTED_PROXY_ADDRESSES "10.0.0.5,${value}"
+  zbr doctor
+  check_contains "${value} covers the gateway of infra: a warning" \
+    "TRUSTED_PROXY_ADDRESSES of .env has ${value} (the gateway 172.18.0.1) of the docker network infra" "$OUT"
+  check "${value}: a warning does not fail" "0" "$STATUS"
+done
+set_value .env TRUSTED_PROXY_ADDRESSES FD00:18::1
+zbr doctor
+check_contains "an IPv6 gateway of infra: a warning" "has FD00:18::1 (the gateway fd00:18::1)" "$OUT"
+set_value .env TRUSTED_PROXY_ADDRESSES 172.18.0.0/24,172.18.0.1
+zbr doctor
+check_contains "every entry that covers the gateway is named" \
+  "has 172.18.0.0/24 (the gateway 172.18.0.1), 172.18.0.1 (the gateway 172.18.0.1) of the docker network infra" "$OUT"
+check_contains "with the fix" "set TRUSTED_PROXY_ADDRESSES of .env to the address of the proxy only" "$OUT"
 healthy
 chmod 644 "${MCLOUD}/variables.env"
 zbr doctor
