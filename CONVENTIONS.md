@@ -49,7 +49,8 @@ This file is the same in all of them: a change of a convention is made in every 
 | `VERSION` | the release in work, see [Versions](#versions) |
 | `.github/workflows/ci.yml` | CI, runs the same checks as `make check` |
 | `.github/gallery/` | the page of the image in the ECR Public Gallery: `description.txt`, `about.md`, `usage.md` (README.md#the-gallery of mcloud-conventions) |
-| `.github/dependabot.yml` | weekly updates of the actions, the base image and the linters |
+| `.github/dependabot.yml` | weekly updates of the actions, the base image, the packages of the project and its own linters, one pull request per ecosystem; the shared linters are ignored, they are updated in mcloud-conventions (see [YAML and GitHub Actions](#yaml-and-github-actions)) |
+| `.github/tested-tree-ignore` | the documentation whose change alone does not run the tests again (see [YAML and GitHub Actions](#yaml-and-github-actions)) |
 | `.editorconfig` | the formatting of every file type, also the style of shfmt |
 | `.gitignore`, `.dockerignore` | what git and the docker build context skip |
 | `.hadolint.yaml`, `.shellcheckrc`, `.yamllint`, `.pymarkdown` | the configuration of the linters |
@@ -91,7 +92,7 @@ These files have a shared part and a project part kept by review:
 
 | Target | What it runs | Needs |
 | --- | --- | --- |
-| `make lint` | `tests/lint.sh`: yamllint, actionlint, hadolint, pymarkdown, `bash -n`, shellcheck, shfmt, the text file checks below, the [license](#license) and the project checks | Python 3 (the tools are installed into `.venv`); on macOS `brew install hadolint` |
+| `make lint` | `tests/lint.sh`: yamllint, actionlint, hadolint, pymarkdown, `bash -n`, shellcheck, shfmt, the text file checks below, every env var of the Dockerfile in the README, the [license](#license), `.github/gallery/`, `.github/tested-tree-ignore`, `VERSION`, the shared files and the project checks | Python 3 (the tools are installed into `.venv`); on macOS `brew install hadolint` |
 | `make test` | the tests without docker and devices, the tools are stubs (see [Project rules](#project-rules)) | bash, the tools of the project |
 | `make docker` | the tests of the image: its build, contents and startup | Docker |
 
@@ -240,12 +241,12 @@ The configuration is validated before anything starts: every invalid variable is
 - The tools of the image are replaced by stubs (`stub`, `record_stub`, `calls`) in `${WORK}/bin` at the front of `PATH`, so `make test` needs no docker and no device.
 - The temporary files go to `$WORK`, removed on exit; a script frees its other resources (containers, ...) in its own `cleanup()`, which replaces the empty one of `tests/lib.sh`: never a new `trap ... EXIT`.
 - The docker tests build the image once, `IMAGE` overrides its tag and `REBUILD=true` forces a new build.
-- `tests/lib.sh`, `tests/lint.sh`, `util/debug.sh`, `util/logger.sh`, `patch/ui.sh` and `patch/completion.sh` run on the macOS system bash 3.2 (no `mapfile`, no associative arrays, no `${var^^}`); a test of a script of the image may need bash 4+ like the image (`brew install bash`).
+- `tests/lib.sh`, `tests/lint.sh`, `util/debug.sh`, `util/logger.sh`, `patch/ui.sh`, `patch/completion.sh` and `tests/attest-macos.sh` run on the macOS system bash 3.2 (no `mapfile`, no associative arrays, no `${var^^}`); a test of a script of the image may need bash 4+ like the image (`brew install bash`).
 
 ## Dockerfile
 
 ```dockerfile
-FROM alpine:3.24.1@sha256:<digest>
+FROM alpine:3.25.1@sha256:<digest>
 
 # the defaults of the configuration, all of them are documented in README.md
 ENV DEVICE_UDID="" \
@@ -259,7 +260,7 @@ WORKDIR /opt/zebrunner/
 
 # gcompat is needed by the glibc build of the tool
 RUN apk add --no-cache \
-        bash=5.3.9-r1 gcompat=1.1.0-r4 && \
+        bash=5.3.9-r2 gcompat=1.1.0-r5 && \
     wget -q -O /tmp/tool.zip https://example.com/tool-1.2.3.zip && \
     echo "<sha256>  /tmp/tool.zip" > /tmp/tool.sha256 && \
     sha256sum -c /tmp/tool.sha256 && \
@@ -299,11 +300,11 @@ HEALTHCHECK --interval=20s --timeout=5s --start-period=120s --retries=3 \
 - The workflow is `.github/workflows/ci.yml`: `push` and `pull_request` on `develop` and `main`, `push` of the tags of the releases (`tags: ["[0-9]*"]`) and `workflow_dispatch`; `concurrency` cancels the outdated runs of a pull request; `permissions: contents: read`.
 - The `lint` job is the reusable workflow of mcloud-conventions: `uses: zebrunner/mcloud-conventions/.github/workflows/lint.yml@v1` (`with: java-version` for the Maven checks).
 - The other jobs are `tests`, `docker` (those that apply, plus the project ones), each with `timeout-minutes` (10 unless the project needs more) and a JUnit report step `mikepenz/action-junit-report` with `annotate_only: true`, `detailed_summary: true`, `require_tests: true`.
-- The `tests` job runs the tests of `make test`; the JUnit report step is enough for it, an artifact only when the job has more to keep (e.g. the XML of every OS of a matrix, the coverage). The `docker` job uploads its JUnit XML as the artifact `junit-docker` (with its other reports when it has them), the `lint` job as `junit-lint`.
+- The `tests` job runs the tests of `make test`; the JUnit report step is enough for it, an artifact only when the job has more to keep (e.g. the XML of every OS of a matrix, the coverage). The `docker` job uploads its JUnit XML as the artifact `junit-docker` (`junit-docker-<test>` of every test of a matrix; with its other reports when it has them), the `lint` job as `junit-lint`.
 - The repositories of an image have the `publish` job after the checks: the reusable workflow `uses: zebrunner/mcloud-conventions/.github/workflows/docker-publish.yml@v1` with `needs` of all the other jobs, `if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/'))` and `permissions: contents: read, id-token: write`; it pushes the image of every merge into `develop` and of every release (see [Versions](#versions)) with the role `github-actions-ecr-push-<repository>`, which trusts only this workflow at `v1` on `develop` and on the tags of the repository and pushes and deletes only its images: the job is not copied into the repository, a new image needs its role (README.md of mcloud-conventions). With `<version>-develop-latest` it sets the page of the image in the ECR Public Gallery from `.github/gallery/` (README.md#the-gallery of mcloud-conventions).
 - The `release` job is last: the reusable workflow `uses: zebrunner/mcloud-conventions/.github/workflows/release.yml@v1` with `needs` of all the other jobs, `if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')`, `permissions: contents: write` and `with: image: ${{ needs.publish.outputs.image }}` (none in a repository without an image); it creates the GitHub release of the tag.
 - A job that pulls from public.ecr.aws logs docker in first with `uses: zebrunner/mcloud-conventions/.github/actions/ecr-public-login@v1` and `permissions: contents: read, id-token: write` of the job: the anonymous pulls are limited to 1 per second per IP of the runners.
-- A repository with the macOS tests in CI (mcloud, mcloud-agent: `macos-latest` in the matrix of `tests`) takes the tests of the Mac of a maintainer instead of the macOS runner, which GitHub often does not give in time (README.md#the-macos-tests of mcloud-conventions): the `macos-gate` job `uses: zebrunner/mcloud-conventions/.github/workflows/macos-gate.yml@v1` with `permissions: contents: read, statuses: read` and `secrets: attesters: ${{ secrets.MCLOUD_MACOS_ATTESTERS }}` (an Actions secret and a Dependabot secret); the `changes` job `needs` it (`if: ${{ !cancelled() }}`) and leaves `macos-latest` out of the matrix when `needs.macos-gate.outputs.attested` is `true`; the last step of the macOS runner sets the output `macos` of `tests`; the `macos` job (`if: always()`) is the verdict: success when the tests are attested, not needed (a pull request without a file of the macOS tests) or passed on the runner; the `release` job `needs` it with `tests`. The target `attest-macos` of the `Makefile` runs the shared `tests/attest-macos.sh`.
+- A repository with the macOS tests in CI (mcloud, mcloud-agent: `macos-latest` in the matrix of `tests`) takes the tests of the Mac of a maintainer instead of the macOS runner, which GitHub often does not give in time (README.md#the-macos-tests of mcloud-conventions): the `macos-gate` job `uses: zebrunner/mcloud-conventions/.github/workflows/macos-gate.yml@v1` with `permissions: contents: read, statuses: read` and `secrets: attesters: ${{ secrets.MCLOUD_MACOS_ATTESTERS }}` (an Actions secret and a Dependabot secret); the `changes` job `needs` it (`if: ${{ !cancelled() }}`) and leaves `macos-latest` out of the matrix when `needs.macos-gate.outputs.attested` is `true` or the tested-tree action finds the record of `tests (macos-latest)` (see the tested trees below); the last step of the macOS runner sets the output `macos` of `tests`; the `macos` job (`if: always()`) is the verdict: success when the tests are attested, passed on this code before, not needed (a pull request without a file of the macOS tests) or passed on the runner; the `release` job `needs` it with `tests`. The target `attest-macos` of the `Makefile` runs the shared `tests/attest-macos.sh`.
 - The jobs of the tests (`tests`, `docker`, an end to end job) skip their steps on the code that passed them before (README.md#the-tested-trees of mcloud-conventions): the step after the checkout is `uses: zebrunner/mcloud-conventions/.github/actions/tested-tree@v1` with `id: tested` and `with: jobs: <the name of the job>` (the value of the matrix in it, e.g. `tests (${{ matrix.os }})`), the steps of the tests and of their reports run `if: steps.tested.outputs.tested != 'true'`, and the last step, on the same condition, records the job: the action with `mode: record`, the same `jobs` and `key: ${{ steps.tested.outputs.key }}`; the job has `permissions: contents: read, actions: read`. A job that needs the output of another one (e.g. the image of `build`) checks the records of the jobs after it too. The `lint`, `private-values`, `publish` and `release` jobs always run. `.github/tested-tree-ignore` lists the documentation left out of the key of the code, one pattern a line, only `**/*.md`, `docs/**`, `LICENSE` and `.github/gallery/**`, and no file of `tests/` (`make lint`): a change of the documentation only does not run the tests again.
 - The `private-values` job is the reusable workflow of mcloud-conventions with the secret of the repository: `uses: zebrunner/mcloud-conventions/.github/workflows/private-values.yml@v1` and `secrets: patterns: ${{ secrets.MCLOUD_PRIVATE_PATTERNS }}` (see [Private values](#private-values)).
 - The `actions/*` are referenced by their major version tag, the other actions by the full commit SHA with the version in a comment: `uses: mikepenz/action-junit-report@<sha> # v6.6.0`.
@@ -390,7 +391,7 @@ The rules above are the same for every repository; these ones come from the kind
 ### Java
 
 - Java: 4 spaces, the rules of `config/checkstyle/checkstyle.xml` and SpotBugs (`config/spotbugs/exclude.xml`) in `make lint`; `pom.xml` keeps its tabs (`tab_files` of `tests/lint.sh`).
-- `make test` is `mvn verify`: the unit and integration tests with the JaCoCo coverage; Maven runs in docker (`tests/mvn.sh`) when the machine has no JDK.
+- `make test` is `mvn verify`: the unit and integration tests with the JaCoCo coverage. Maven is the command of `MVN` of the `Makefile`: by default `tests/mvn.sh`, which runs Maven in docker (the pinned Maven image, no JDK and no Maven needed on the machine); `MVN=mvn` takes the Maven of the machine.
 - The entrypoint logs JSON lines with the fields of the `JsonLogFormatter` of the hub, so the logs of the container stay one format: it does not use `util/logger.sh`.
 
 ### Go
@@ -407,13 +408,14 @@ The rules above are the same for every repository; these ones come from the kind
 - The templates of the scripts (`zebrunner-farm`, `zebrunner-device-listener`) are rendered with the example settings, then checked like the other scripts (`render`, `render_farm` of `tests/project_lib.sh`).
 - `zebrunner.sh` and the templates run on the farm hosts: see [Host scripts](#host-scripts).
 - Python (the test fakes): ruff (`ruff.toml`).
+- `make test` runs every `tests/*_test.sh` in parallel with `tests/run_all.sh` (`TEST_JOBS` at once, the number of CPUs by default; `TEST_JOBS=1` one after another): the output of a script is printed whole when it ends, the scripts that change the whole machine (its `serial` list) run alone after the others.
 - The tests run on Linux and macOS (the CI matrix); `make docker` runs the checks in the Linux image of `tests/Dockerfile`.
 
 ## New repository checklist
 
 1. Create `.editorconfig`, `.gitignore`, `tests/requirements-lint.txt`, `Makefile` and `AGENTS.md` with the markers of the shared block and the project part.
 2. Add the repository to `sync/targets.yml` of mcloud-conventions: its sync brings the [shared files](#shared-files) and `.mcloud-conventions`.
-3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` and `private-values` jobs of the reusable workflows (with the secret `MCLOUD_PRIVATE_PATTERNS`) and the other jobs, `VERSION` and the `release` job; for an image the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions) and its page in the gallery, `.github/gallery/` (README.md#the-gallery of mcloud-conventions).
+3. Set the project parts: `tests/lint_project.sh`, `.dockerignore` comment, `.hadolint.yaml`, `DOCKER_TESTS`, the `lint` and `private-values` jobs of the reusable workflows (with the secret `MCLOUD_PRIVATE_PATTERNS`) and the other jobs, `VERSION` and the `release` job, the tested-tree steps of the jobs of the tests and `.github/tested-tree-ignore`; for an image the `publish` job, its repository in public.ecr.aws (README.md#the-push-to-publicecraws of mcloud-conventions) and its page in the gallery, `.github/gallery/` (README.md#the-gallery of mcloud-conventions).
 4. Write `tests/<subject>_test.sh` for the scripts of the image and `tests/image_test.sh` for the image.
 5. Write the README with the sections above.
 6. `make check`.

@@ -191,9 +191,9 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `MEM_LIMIT_*`, `RETHINKDB_CACHE_SIZE`, `HMDM_JAVA_OPTS` | see [Memory limits](#memory-limits) | the memory limits of the services, the cache of RethinkDB and the heap of Headwind MDM; the values of the previous setup are kept |
 | `TAG_NGINX` | `1.31.10` | the tag of `nginx` |
 | `TAG_ALPINE` | `3.24.4` | the tag of `alpine` (the services `wireguard` and `acme`, the archives of the volumes of the MDM, age of the [encrypted backup](#encrypted-backup) on a server without it) |
-| `TAG_SELENIUM_HUB` | `3.1.6` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
+| `TAG_SELENIUM_HUB` | `3.2` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release has its version |
 | `TAG_RETHINKDB` | `2.4.4-bookworm-slim` | the tag of `rethinkdb` |
-| `TAG_STF` | `3.1.3` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release has its version |
+| `TAG_STF` | `3.2` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release has its version |
 | `TAG_MDM` | `1.0.3` | the tag of `public.ecr.aws/zebrunner/mcloud-mdm` (the MDM) |
 | `TAG_NANOHUB` | `0.2.0` | the tag of `ghcr.io/micromdm/nanohub` (the MDM of iOS) |
 | `TAG_MDM_MYSQL` | `8.4.13` | the tag of `mysql` (the storage of NanoHUB): a patch version, so two setups of a commit run the same MySQL; a newer one of 8.4 is a change of this tag |
@@ -202,7 +202,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `AUTH_SYSTEM` | `auth-mock` | the sign-in unit of STF: `auth-mock`, `auth-oauth2` or `auth-ldap` of the [setup](#sign-in), `auth-zebrunner` in [Zebrunner CE](#zebrunner-ce) by default |
 | `AUTH_URL` | `auth/mock/` | the path of the sign-in: `auth/mock/`, `auth/oauth/`, `auth/ldap/`, `auth/zebrunner/` |
 
-`variables.env`, the settings of the STF units and of the grid: the STF units get all of them, the grid only `STF_TOKEN`, `PLAYWRIGHT_ENABLED` and `GRID_AUTH_SECRET`, which `setup` and `start` copy into `grid.env` (its env file, readable for its owner only), so it gets none of the other secrets; change them in `variables.env`, then `./zebrunner.sh restart`:
+`variables.env`, the settings of the STF units and of the grid: the STF units get all of them, the grid only `STF_TOKEN`, `PLAYWRIGHT_ENABLED`, its [settings](#more-settings) and `GRID_AUTH_SECRET`, which `setup` and `start` copy into `grid.env` (its env file, readable for its owner only), so it gets none of the other secrets; change them in `variables.env`, then `./zebrunner.sh restart`:
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -225,7 +225,12 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `NODES_WG_PRIVATE_KEY` | made by `setup` and `start` | the private key of the [WireGuard tunnel of the nodes](#wireguard-tunnel-of-the-nodes) (base64, as `wg genkey`): made with `NODES_WIREGUARD=true` when it is empty (openssl or `patch/curve_keygen.py`) and kept afterwards, also when the tunnel is turned off; no STF unit gets it, `wireguard` reads it from `configuration/wireguard/private-key`; a new key needs a new invite of every node |
 | `STF_NODES_API_URL` | `http://stf-api:3000` | the API of the nodes for the units without the database, called with `STF_STORAGE_TOKEN`: the triproxies read the keys of the nodes every 5 seconds, the storage checks the token of a node there and trusts a valid one 30 seconds (a refused one 5 seconds); `stf-proxy` refuses its internal routes (`/api/v1/zebrunner/nodes`) |
 
-More settings of STF (e.g. `STF_SESSION_TTL_SECONDS`, the lifetime of a session, or `STF_STORAGE_TEMP_DOWNLOAD_ALLOW`, the private networks the apps may be installed from by URL) are described in [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#configuration). The settings of the grid (e.g. `NODE_ALLOWED_NETWORKS`, `MAX_NEW_COMMAND_TIMEOUT`, `MCLOUD_LOG_LEVEL`) are described in [mcloud-grid](https://github.com/zebrunner/mcloud-grid#configuration), they go to `environment` of `mcloud-grid` in `docker-compose.yml`.
+### More settings
+
+`variables.env.original` lists the other settings an operator may change, commented with their defaults and what they do: uncomment one in `variables.env` with a value (in single quotes when it has other characters than letters, digits and `_./:@%+,=-`: `setup` and `start` read the file as a shell script), then `./zebrunner.sh restart`; `setup` keeps them.
+
+- STF (every STF unit gets them, an empty value is not the default): `STF_SESSION_TTL_SECONDS`, the lifetime of a session; `STF_CONTACT_EMAIL`, the address of "Contact Support"; `STF_STORAGE_TEMP_DOWNLOAD_ALLOW`, the private networks the apps may be installed from by URL; `STF_APP_USER_PROFILE_URL`, the profile page of a user; `STF_PROCESSOR_LOW_BATTERY_THRESHOLD` and `STF_PROCESSOR_LOW_BATTERY_RELEASE`, `15` and `25` %, the [low battery](#devices-skipped-by-automation) of the devices; `STF_PROCESSOR_AUTO_RESTORE_OWNER`; `OAUTH_STATE` and `LDAP_SEARCH_CLASS`, `LDAP_SEARCH_SCOPE`, `LDAP_SEARCH_FILTER`, `LDAP_TIMEOUT`, `LDAP_USERNAME_FIELD` of the [sign-in](#sign-in). They are described in [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#configuration) and by `stf <unit> --help`.
+- The grid (`GRID_SETTINGS` of `zebrunner.sh`, described in [mcloud-grid](https://github.com/zebrunner/mcloud-grid#configuration)): the timeouts of the sessions and of the devices skipped (`GRID_TIMEOUT`, `STF_TIMEOUT`, `STF_DEVICE_*_TIMEOUT`, ...), `MAX_NEW_COMMAND_TIMEOUT`, `NODE_ALLOWED_NETWORKS`, `MCLOUD_LOG_LEVEL` (`FINE` for the details of the grid in its JSON logs), `JAVA_HEAP_OPTS` (within `MEM_LIMIT_GRID` of `.env`), ... `setup` and `start` copy the ones with a value into `grid.env`; an empty one is the default of MCloud (`GRID_NEW_SESSION_WAIT_TIMEOUT=600000`, a new session waits for a device up to 10 minutes, nginx of `stf-proxy` 20; `CHECK_APPIUM_STATUS=true`), or of the grid. `docker-compose.yml` sets no setting of the grid: its `environment` would override them.
 
 ### STF_TOKEN
 
@@ -543,7 +548,7 @@ https://<user>:<token>@<host>:<port>/mcloud/wd/hub
 
 ### Files and secrets
 
-`variables.env`, `backup/settings.env`, the key of the certificate (`configuration/stf-proxy/ssl/ssl.key`), the access token of the auto mode of `adb-relay` (`configuration/adb-relay/stf-token`), the private key and the access token of the WireGuard tunnel (`configuration/wireguard/private-key`, `configuration/wireguard/stf-token`), the variables of the grid (`grid.env`, `STF_TOKEN` and `GRID_AUTH_SECRET`), the secret of the grid for `stf-proxy` (`configuration/stf-proxy/grid-auth.conf`), the archive of the database (`backup/rethinkdb.tar.gz`), the [encrypted archives](#encrypted-backup) (`backup/encrypted`, the folder `700`), the credentials of the DNS provider of [ACME](#acme) (`acme.env`), the secrets of the MDM (`mdm.env`, the env files of its services `configuration/mdm/env/*.env`, `configuration/stf-proxy/mdm/server-mdm.conf` with its enrollment token and, with `MDM_ADMIN_PUBLIC=true`, its admin token) and their backups hold the secrets of the deployment: `setup`, `start`, `backup` and `restore` keep them readable for their owner only (`600`). Run `zebrunner.sh` as the user of the deployment; a `sudo ./zebrunner.sh` gives the files it writes back to the owner of the folder.
+`variables.env`, `backup/settings.env`, the key of the certificate (`configuration/stf-proxy/ssl/ssl.key`), the access token of the auto mode of `adb-relay` (`configuration/adb-relay/stf-token`), the private key and the access token of the WireGuard tunnel (`configuration/wireguard/private-key`, `configuration/wireguard/stf-token`), the variables of the grid (`grid.env`, `STF_TOKEN`, `GRID_AUTH_SECRET` and the settings of the grid), the secret of the grid for `stf-proxy` (`configuration/stf-proxy/grid-auth.conf`), the archive of the database (`backup/rethinkdb.tar.gz`), the [encrypted archives](#encrypted-backup) (`backup/encrypted`, the folder `700`), the credentials of the DNS provider of [ACME](#acme) (`acme.env`), the secrets of the MDM (`mdm.env`, the env files of its services `configuration/mdm/env/*.env`, `configuration/stf-proxy/mdm/server-mdm.conf` with its enrollment token and, with `MDM_ADMIN_PUBLIC=true`, its admin token) and their backups hold the secrets of the deployment: `setup`, `start`, `backup` and `restore` keep them readable for their owner only (`600`). Run `zebrunner.sh` as the user of the deployment; a `sudo ./zebrunner.sh` gives the files it writes back to the owner of the folder.
 
 ## Nodes
 
@@ -604,6 +609,15 @@ They call the STF API through `stf-proxy` on `127.0.0.1:STF_PORT` of the server 
 - a status per check (`ok` or `FAIL` with its fix, `warn`) and the summary of them, e.g. `2 ok, 0 warn, 1 fail`.
 
 It exits with `1` and a hint when something is wrong: an unknown or revoked node, a node the grid has not seen, no device bound to the node (the devices register with the token of the node from its address, `docker logs stf-processor001` names the refused registrations), `stf-proxy` not running, a screen the server does not reach (the address of the invite is not the one the server reaches the node at, the firewall of the node, a public address inside the LAN, NAT hairpin). `./zebrunner.sh doctor` of mcloud-agent checks the same from the node with its token (`GET /api/v1/nodes/self`, limited by `stf-proxy` to 30 a minute per address): the enrollment, the address, the devices STF knows and the deployed devices that are missing in STF.
+
+### Devices skipped by automation
+
+STF tells why the grid does not take a free device:
+
+- `Low Battery` (orange): the device is charged below `STF_PROCESSOR_LOW_BATTERY_THRESHOLD` (`15` %) and is not low again once charged to `STF_PROCESSOR_LOW_BATTERY_RELEASE` (`25` %); the grid skips it, a user may still use it (its button tells the level). Set them in `variables.env` (added there, `setup` keeps them), then `./zebrunner.sh restart`; `0` turns the check off. A device that stays low does not charge: its cable, the port of its hub (`zebrunner-farm doctor usb-map` of [mcloud-agent](https://github.com/zebrunner/mcloud-agent)) or its battery.
+- `Unhealthy` (red) after a reservation it did not answer (STF answered `504`): STF marks it and sets it online again as soon as its unit answers, e.g. when an earlier reservation of the device ends; the grid skips it meanwhile. A device that stays so has a unit that hangs: `zebrunner-farm restart <device>` on its node. `Unhealthy` from appium of the node (no space left, an unfinished setup) or from an admin stays until the device is restarted or an admin changes it (`PUT /api/v1/devices/<serial>` with `{"status": "available"}` and the token of an admin).
+
+See [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#rest-api) for the API of the statuses.
 
 ### Revocation
 

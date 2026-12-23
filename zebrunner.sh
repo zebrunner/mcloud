@@ -1778,10 +1778,35 @@ ensure_mock_admin_auth() {
   admin_sign_in_note
 }
 
+# GRID_SETTINGS: the settings of mcloud-grid an operator may set in variables.env (README.md#configuration, the
+# configuration of mcloud-grid); variables.env.original lists every one of them, the defaults of MCloud uncommented
+GRID_SETTINGS=(
+  GRID_NEW_SESSION_WAIT_TIMEOUT CHECK_APPIUM_STATUS GRID_TIMEOUT GRID_BROWSER_TIMEOUT GRID_CLEAN_UP_CYCLE
+  GRID_THROW_ON_CAPABILITY_NOT_PRESENT MAX_NEW_COMMAND_TIMEOUT STF_TIMEOUT APPIUM_STATUS_TIMEOUT UNHEALTHY_MOBILE_TIMEOUT
+  INACTIVITY_RELEASE_TIMEOUT STF_DEVICE_INVALID_RESPONSE_IGNORE_TIMEOUT STF_DEVICE_UNAUTHORIZED_IGNORE_TIMEOUT
+  STF_DEVICE_UNHEALTHY_IGNORE_TIMEOUT STF_DEVICE_MANUALLY_RESERVED_TIMEOUT CHECK_NODE_REACHABILITY
+  NODE_REACHABILITY_TIMEOUT NODE_ALLOWED_NETWORKS PLAYWRIGHT_IDLE_TIMEOUT UNHEALTHY_HUB_TIMEOUT MCLOUD_LOG_LEVEL
+  GRID_DEBUG GRID_JETTY_MAX_THREADS JAVA_HEAP_OPTS
+)
+
+# grid_setting <name>: the line of a setting of the grid for grid.env: the last one of variables.env with a value, else
+# the one of variables.env.original (a default of MCloud), else none (the default of the grid); an empty value ('' too)
+# is not set
+grid_setting() {
+  local file line
+  for file in variables.env variables.env.original; do
+    line="$(grep -E "^${1}=" "$file" 2> /dev/null | tail -n 1)"
+    if [[ -n "$line" && ! "${line#*=}" =~ ^(\'\'|\"\")?$ ]]; then
+      printf '%s\n' "$line"
+      return
+    fi
+  done
+}
+
 # write_grid_env: grid.env, the env file of mcloud-grid (docker-compose.yml): the lines of STF_TOKEN and
-# PLAYWRIGHT_ENABLED of variables.env, the only variables of it the grid reads, so the grid gets none of the other
-# secrets, and GRID_AUTH_SECRET (README.md#access-to-the-grid), which configuration/stf-proxy/grid-auth.conf gives
-# stf-proxy; both readable for their owner only. A variables.env of an earlier MCloud gets a new GRID_AUTH_SECRET. Fails
+# PLAYWRIGHT_ENABLED of variables.env and its settings (GRID_SETTINGS, grid_setting), the only variables of it the grid
+# reads, so the grid gets none of the other secrets, and GRID_AUTH_SECRET (README.md#access-to-the-grid), which
+# configuration/stf-proxy/grid-auth.conf gives stf-proxy; both readable for their owner only. A variables.env of an earlier MCloud gets a new GRID_AUTH_SECRET. Fails
 # when they cannot be written (the grid would start with an old token) and for a nginx.conf of an earlier MCloud, which
 # does not send the users to the grid: the grid does not run open until ./zebrunner.sh setup writes the new one
 write_grid_env() {
@@ -1799,6 +1824,10 @@ write_grid_env() {
   if ! (umask 077 && {
     echo "# written by ./zebrunner.sh setup and start from variables.env: change variables.env, then ./zebrunner.sh restart"
     grep -E '^(STF_TOKEN|PLAYWRIGHT_ENABLED)=' variables.env || true
+    local name
+    for name in "${GRID_SETTINGS[@]}"; do
+      grid_setting "$name"
+    done
     echo "GRID_AUTH_SECRET=${secret}"
   } 2> /dev/null > grid.env); then
     ui_callout error "grid.env is not writable for $(id -un): remove it (rm -f grid.env) and run ./zebrunner.sh start (README.md#troubleshooting)."

@@ -331,8 +331,10 @@ check "the lines of the setup fit 80 columns" "" \
 check "the Playwright sessions are off by default" "false" "$(value variables.env PLAYWRIGHT_ENABLED)"
 grid_secret="$(value variables.env GRID_AUTH_SECRET)"
 check "the secret of the grid is generated" "48" "${#grid_secret}"
-check "the grid gets STF_TOKEN, PLAYWRIGHT_ENABLED and GRID_AUTH_SECRET of variables.env only" "STF_TOKEN=
+check "the grid gets STF_TOKEN, PLAYWRIGHT_ENABLED, its settings and GRID_AUTH_SECRET of variables.env only" "STF_TOKEN=
 PLAYWRIGHT_ENABLED=false
+GRID_NEW_SESSION_WAIT_TIMEOUT=600000
+CHECK_APPIUM_STATUS=true
 GRID_AUTH_SECRET=${grid_secret}" "$(grep -v '^#' "${MCLOUD}/grid.env")"
 check "grid.env is readable for its owner only" "-rw-------" "$(mode grid.env)"
 check "stf-proxy gets the secret of the grid" "map \"\" \$grid_auth_secret {
@@ -376,6 +378,8 @@ check "the Playwright sessions stay on" "true" "$(value variables.env PLAYWRIGHT
 check "the option of the Playwright sessions is in variables.env once" "1" "$(grep -c '^PLAYWRIGHT_ENABLED=' "${MCLOUD}/variables.env")"
 check "the grid gets the kept STF_TOKEN, PLAYWRIGHT_ENABLED and GRID_AUTH_SECRET" "STF_TOKEN=api-token
 PLAYWRIGHT_ENABLED=true
+GRID_NEW_SESSION_WAIT_TIMEOUT=600000
+CHECK_APPIUM_STATUS=true
 GRID_AUTH_SECRET=${grid_secret}" "$(grep -v '^#' "${MCLOUD}/grid.env")"
 check "the new admin email" "ops@example.com" "$(value variables.env STF_ADMIN_EMAIL)"
 check "the admin name changed in variables.env is kept" "ops" "$(value variables.env STF_ADMIN_NAME)"
@@ -1097,6 +1101,51 @@ replace "${MCLOUD}/variables.env" "STF_TOKEN=" "STF_TOKEN=token"
 check_not_contains "start with STF_TOKEN does not ask it" "STF_TOKEN of variables.env is empty" "$(zbr "" start)"
 check "start gives the grid the new STF_TOKEN" "STF_TOKEN=token" "$(grep '^STF_TOKEN=' "${MCLOUD}/grid.env")"
 replace "${MCLOUD}/variables.env" "STF_TOKEN=token" "STF_TOKEN="
+
+section "more settings"
+# GRID_SETTINGS of zebrunner.sh and the names of the block of the grid of variables.env.original, commented or not
+check "variables.env.original lists every setting of the grid" \
+  "$(sed -n '/^GRID_SETTINGS=(/,/^)/p' "${MCLOUD}/zebrunner.sh" | sed '1d;$d' | tr -s ' \n' '\n' | grep . | sort | paste -sd ' ' -)" \
+  "$(sed -n '/^# The settings of mcloud-grid/,/^$/p' "${MCLOUD}/variables.env.original" |
+    sed -nE 's/^(# )?([A-Z_]+)=.*/\2/p' | sort | paste -sd ' ' -)"
+cp "${MCLOUD}/variables.env" "${WORK}/variables.env.saved"
+# a setting with a value, one set back to the default of the grid, one empty: the default of MCloud
+printf '%s\n' "MCLOUD_LOG_LEVEL=FINE" "CHECK_APPIUM_STATUS=false" "GRID_TIMEOUT=''" "GRID_NEW_SESSION_WAIT_TIMEOUT=" \
+  >> "${MCLOUD}/variables.env"
+zbr "" start > /dev/null
+check "start gives the grid its settings of variables.env with a value, the defaults of MCloud otherwise" \
+  "GRID_NEW_SESSION_WAIT_TIMEOUT=600000
+CHECK_APPIUM_STATUS=false
+MCLOUD_LOG_LEVEL=FINE" "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env")"
+# a variables.env of an earlier MCloud: no setting of the grid, the defaults of MCloud
+grep -v -E '^(GRID_NEW_SESSION_WAIT_TIMEOUT|CHECK_APPIUM_STATUS|MCLOUD_LOG_LEVEL|GRID_TIMEOUT)=' \
+  "${WORK}/variables.env.saved" > "${MCLOUD}/variables.env"
+zbr "" start > /dev/null
+check "the grid of a variables.env of an earlier MCloud gets the defaults of MCloud" "GRID_NEW_SESSION_WAIT_TIMEOUT=600000
+CHECK_APPIUM_STATUS=true" "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env")"
+# every setting of variables.env.original uncommented: the grid gets its ones only, the setup reads and keeps them all
+cp "${WORK}/variables.env.saved" "${MCLOUD}/variables.env"
+sed -nE 's/^# ([A-Z_]+=)/\1/p' "${MCLOUD}/variables.env.original" >> "${MCLOUD}/variables.env"
+zbr "" start > /dev/null
+check "the grid gets every setting of the grid uncommented and no other" \
+  "$(sed -n '/^GRID_SETTINGS=(/,/^)/p' "${MCLOUD}/zebrunner.sh" | sed '1d;$d' | tr -s ' \n' '\n' | grep . | sort | paste -sd ' ' -)" \
+  "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env" | cut -d= -f1 | sort | paste -sd ' ' -)"
+check "a value in single quotes goes to the grid as it is" "JAVA_HEAP_OPTS='-Xms1G -Xmx4G'" "$(grep '^JAVA_HEAP_OPTS=' "${MCLOUD}/grid.env")"
+zbr "$(answers "" "" "" "" "")" setup > /dev/null
+check "the setup keeps the uncommented settings" "'(memberOf=cn=mcloud,ou=groups,dc=example,dc=com)' 15" \
+  "$(value variables.env LDAP_SEARCH_FILTER) $(value variables.env STF_PROCESSOR_LOW_BATTERY_THRESHOLD)"
+if docker compose version > /dev/null 2>&1; then
+  check "the STF units get the settings of STF, the grid its settings" "15 INFO" \
+    "$(cd "$MCLOUD" && docker compose config --format json | python3 -c 'import json, sys
+services = json.load(sys.stdin)["services"]
+print(services["stf-processor001"]["environment"]["STF_PROCESSOR_LOW_BATTERY_THRESHOLD"],
+  services["mcloud-grid"]["environment"]["MCLOUD_LOG_LEVEL"])')"
+else
+  skip_check "the STF units get the settings of STF, the grid its settings" "requires docker compose"
+fi
+cp "${WORK}/variables.env.saved" "${MCLOUD}/variables.env"
+zbr "" start > /dev/null
+
 zbr_env=(ZBR_INSTALLER=1)
 check_not_contains "Zebrunner CE shows no next steps" "MCloud: " "$(zbr "" start)"
 zbr_env=()
