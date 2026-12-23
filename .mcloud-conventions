@@ -1,7 +1,7 @@
 # The shared files of zebrunner/mcloud-conventions and their checksums, written by its sync
 # and checked by `make lint`: change the shared files in mcloud-conventions, not here.
-# synced from zebrunner/mcloud-conventions@937fda7f11167244e214789c10a036900b6b9c0a
-99f7bba2ca671d559d16ca778bb9daef1923825eb2a773e7cdeb35489fb53f65  CONVENTIONS.md
+# synced from zebrunner/mcloud-conventions@7acc3c9bb8f3ef88bdd947093c95227500cfd7a1
+049e62a63b6618b842d9e26bdeb528d55ed6227b99ae564794f4ccbac1cdb41f  CONVENTIONS.md
 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE
 4f8c453ec14975ba97959c7cf9f0250f2d6c92134e69e8dd6dc5a2d9eacca84a  .shellcheckrc
 254f78623164a54f3b43058cad1fc7c9ec75406d389ba424a26fccac0048cb7b  .pymarkdown
@@ -10,7 +10,7 @@ c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE
 bf3212e2e59f427895afd4d8c1c8b1ac04aba08e8afa7779539725f810083980  patch/curve_keygen.py
 9a589e0b514aed763460831d2f20dddf08bef37586c92bd352ceef4053d259a7  patch/ui.sh
 73919abcafc20ec6727be308675710122271ea5b7ec9a16deae229855fd20080  patch/completion.sh
-1ebad81f9412a883ec882707a2a5020053a669db46d8ef70adce7b9a155e566f  tests/attest-macos.sh
+60f34b7e60d3dae8f01bbaa49ed1ad76977470b2375b799e565c21f37cd6edb3  tests/attest-macos.sh
 8fdb1e4dfb8b2531726bb4ee38657f933ef88595792cfbd289c4936d3f5cfcb0  .editorconfig#block
 6fa6e1908e605a4e3c52748600077ea69dc52441f2aa7633da35f7762a43eeb8  .gitignore#block
 05ea5cef2f4927a9e4f08357cb1dc7232cdac09fc4d69e13c871a12498d83902  tests/requirements-lint.txt#block
