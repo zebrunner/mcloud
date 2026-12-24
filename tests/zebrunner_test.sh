@@ -183,7 +183,8 @@ check "--help succeeds" "0" "$?"
 check "-h is --help" "$output" "$(zbr "" -h)"
 check_contains "help starts with the banner of MCloud and its version" \
   "[ ZEBRUNNER ] MCloud" "$(sed -n 2p <<< "$output")"
-check_contains "the banner shows the version of MCloud" "$(sed -n 's/^TAG_STF=//p' "${REPO}/.env.original")" "$(sed -n 2p <<< "$output")"
+stf_tag="$(sed -n 's/^TAG_STF=//p' "${REPO}/.env.original")"
+check_contains "the banner shows the version of MCloud" "${stf_tag%-latest}" "$(sed -n 2p <<< "$output")"
 check_contains "help shows the usage" "> ./zebrunner.sh <command> [options]" "$output"
 for group in "SET UP" RUN MAINTAIN NODES HELP OPTIONS; do
   check_contains "help groups the commands: ${group}" "  $(badge "$group")" "$output"
@@ -1297,14 +1298,47 @@ compose|--profile|adb-relay|up|-d" "$(docker_calls)"
 sed -i.orig "s/^ADB_RELAY=.*/ADB_RELAY=false/" "${MCLOUD}/.env"
 
 section "version"
-check "the version is the STF tag" "mcloud: $(sed -n 's/^TAG_STF=//p' "${REPO}/.env.original")" "$(zbr "" version)"
-replace "${MCLOUD}/.env" "TAG_STF=" "TAG_STF=9."
-check "the version is the STF tag of .env" "mcloud: 9.$(sed -n 's/^TAG_STF=//p' "${REPO}/.env.original")" "$(zbr "" version)"
-replace "${MCLOUD}/.env" "TAG_STF=9." "TAG_STF="
+# a folder without git: the STF tag, develop for develop-latest
+stf_tag="$(sed -n 's/^TAG_STF=//p' "${REPO}/.env.original")"
+check "without git the version is the STF tag" "mcloud: ${stf_tag%-latest}" "$(zbr "" version)"
+replace "${MCLOUD}/.env" "TAG_STF=" "TAG_STF=9.9-"
+check "without git the version is the STF tag of .env" "mcloud: 9.9-${stf_tag%-latest}" "$(zbr "" version)"
+replace "${MCLOUD}/.env" "TAG_STF=9.9-${stf_tag}" "TAG_STF=develop-latest"
+check "without git develop-latest is develop" "mcloud: develop" "$(zbr "" version)"
+replace "${MCLOUD}/.env" "TAG_STF=develop-latest" "TAG_STF=3.2"
+check "without git a release of STF is shown as it is" "mcloud: 3.2" "$(zbr "" version)"
+replace "${MCLOUD}/.env" "TAG_STF=3.2" "TAG_STF=${stf_tag}"
 mv "${MCLOUD}/.env" "${WORK}/env.saved"
-check "the version before the setup is the one of .env.original" \
-  "mcloud: $(sed -n 's/^TAG_STF=//p' "${REPO}/.env.original")" "$(zbr "" version)"
+check "without git the version before the setup is the one of .env.original" "mcloud: ${stf_tag%-latest}" "$(zbr "" version)"
 mv "${WORK}/env.saved" "${MCLOUD}/.env"
+# a checkout of git: its release, else develop-<sha> of the commit
+git_mcloud() {
+  git -C "$MCLOUD" -c user.name=test -c user.email=test@example.com "$@"
+}
+if ! command -v git > /dev/null 2>&1; then
+  skip_check "the version of a checkout of git" "no git"
+else
+  git_mcloud init --quiet
+  git_mcloud commit --quiet --allow-empty -m first
+  sha="$(git_mcloud rev-parse --short=7 HEAD)"
+  check "a commit of git is develop-<sha>" "mcloud: develop-${sha}" "$(zbr "" version)"
+  git_mcloud tag 3.5
+  check "a release of git is its tag" "mcloud: 3.5" "$(zbr "" version)"
+  output="$(zbr "" --help)"
+  check_contains "the banner shows the release" "3.5" "$(sed -n 2p <<< "$output")"
+  git_mcloud tag 3.5.1
+  git_mcloud tag -d 3.5 > /dev/null
+  check "a patch release of git is its tag" "mcloud: 3.5.1" "$(zbr "" version)"
+  git_mcloud tag -d 3.5.1 > /dev/null
+  git_mcloud tag v3.6
+  git_mcloud tag 3.6-rc1
+  check "a tag that is not a release is develop-<sha>" "mcloud: develop-${sha}" "$(zbr "" version)"
+  git_mcloud commit --quiet --allow-empty -m second
+  git_mcloud tag 3.5
+  git_mcloud commit --quiet --allow-empty -m third
+  check "a commit after a release is develop-<sha>" "mcloud: develop-$(git_mcloud rev-parse --short=7 HEAD)" "$(zbr "" version)"
+  rm -rf "${MCLOUD}/.git"
+fi
 
 section "backup and restore"
 # the CA of a certificate of a private CA, put there by the user (README.md#https)

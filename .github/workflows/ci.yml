@@ -4,7 +4,7 @@ name: CI
 on:
   push:
     branches: [develop, main]
-    # a tag <VERSION> on main is a release (CONVENTIONS.md#versions)
+    # a tag X.Y or X.Y.Z on main is a release (CONVENTIONS.md#versions)
     tags: ["[0-9]*"]
   pull_request:
     branches: [develop, main]
