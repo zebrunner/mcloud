@@ -2,7 +2,8 @@
 # make release VERSION=<X.Y or X.Y.Z>: the pull request of a release into main (CONVENTIONS.md#versions,
 # README.md#the-releases of mcloud-conventions), made of the head of develop of origin in a temporary worktree (the
 # checkout is not changed):
-#   1. the version is X.Y or X.Y.Z, greater than every release of the repository (its tags of numbers on origin);
+#   1. the version is X.Y or X.Y.Z, greater than the latest release of the repository (its GitHub release marked
+#      Latest) and not a tag of origin yet;
 #   2. the branch release-<version> of develop gets main merged into it: main has the pins of the releases before, which
 #      develop never gets; a conflict is resolved to the side of develop, the hook pins the files again;
 #   3. the hook of the project, tests/release_pins.sh <version> when it exists, pins the images of the release (mcloud,
@@ -13,6 +14,10 @@
 # Keep it compatible with the macOS system bash 3.2.
 
 HOOK=tests/release_pins.sh
+# the tag of the latest release of a repository (the GitHub release marked Latest: published, not a draft, not a
+# prerelease), null without a release; the same as the release and docker-publish workflows
+# shellcheck disable=SC2016 # the variables of GraphQL
+LATEST_QUERY='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { latestRelease { tagName } } }'
 
 # die <message>: prints the error and exits with 1
 die() {
@@ -90,19 +95,16 @@ if git cat-file -e origin/develop:VERSION 2> /dev/null; then
   die "develop has VERSION: the repository releases its release in work, see CONVENTIONS.md#versions (delete VERSION to migrate)"
 fi
 
-# the releases are the tags of numbers of origin
-refs="$(git ls-remote --tags --refs origin)" || die "the tags of origin are not read"
-newest=""
-while read -r _ ref; do
-  release="${ref#refs/tags/}"
-  [[ "$release" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-  if [[ -z "$newest" ]] || greater "$release" "$newest"; then
-    newest="$release"
-  fi
-done <<< "$refs"
-if [[ -n "$newest" ]] && ! greater "$version" "$newest"; then
-  die "${version} is not greater than the release ${newest}: a release is a new version"
+# a tag without a GitHub release and an older release of an earlier numbering of higher numbers are not compared
+latest="$(gh api graphql -f owner="${repo%/*}" -f name="${repo#*/}" -f query="$LATEST_QUERY" \
+  --jq '.data.repository.latestRelease.tagName // ""')" || die "the latest release of ${repo} is not read: gh auth status"
+if [[ -n "$latest" ]]; then
+  [[ "$latest" =~ ^[0-9]+(\.[0-9]+)*$ ]] ||
+    die "the latest release ${latest} of ${repo} is not a version X.Y or X.Y.Z: set the release of the newest version as the latest one (Releases, Edit)"
+  greater "$version" "$latest" || die "${version} is not greater than the latest release ${latest}: a release is a new version"
 fi
+refs="$(git ls-remote --tags origin "refs/tags/${version}")" || die "the tags of origin are not read"
+[[ -z "$refs" ]] || die "the tag ${version} is on origin already: a release is a new tag, take a greater version"
 branch="release-${version}"
 [[ -z "$(git ls-remote --heads origin "refs/heads/${branch}")" ]] ||
   die "the branch ${branch} is on origin already: continue its pull request, or delete the branch"
