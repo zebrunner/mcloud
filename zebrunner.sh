@@ -743,7 +743,7 @@ restore() {
   down
 }
 
-# version: the version of MCloud, the tag of the STF image
+# version: the version of MCloud (mcloud_tag)
 version() {
   if [[ -f .disabled ]]; then
     exit 0
@@ -752,11 +752,23 @@ version() {
   echo "mcloud: $(mcloud_tag)"
 }
 
-# mcloud_tag: the version of MCloud, TAG_STF of .env (read, not sourced); before the setup the one of this folder
+# mcloud_tag: the version of MCloud, the one of this checkout of git: its release (a tag X.Y or X.Y.Z of the commit),
+# else develop-<sha> (the first 7 characters of the commit, as the label of the images of develop); a folder without
+# git: TAG_STF of .env (read, not sourced), before the setup the one of .env.original, develop for develop-latest
 mcloud_tag() {
   local tag
+  if [[ -e .git ]] && tag="$(git describe --tags --exact-match --match '[0-9]*' HEAD 2> /dev/null)" &&
+    [[ "$tag" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "$tag"
+    return
+  fi
+  if [[ -e .git ]] && tag="$(git rev-parse --short=7 HEAD 2> /dev/null)" && [[ -n "$tag" ]]; then
+    echo "develop-${tag}"
+    return
+  fi
   tag="$(sed -n 's/^TAG_STF=//p' .env 2> /dev/null | tail -1)"
-  echo "${tag:-$(sed -n 's/^TAG_STF=//p' .env.original)}"
+  tag="${tag:-$(sed -n 's/^TAG_STF=//p' .env.original)}"
+  echo "${tag%-latest}"
 }
 
 #### Nodes
@@ -2267,7 +2279,7 @@ command_help() {
   version)
     ui_usage "./zebrunner.sh version"
     echo
-    ui_paragraph "Prints the version of MCloud, the tag of the STF image: mcloud: <tag>."
+    ui_paragraph "Prints the version of MCloud: mcloud: <version>, the release of this checkout of git (its tag), develop-<sha> of another commit; without git the tag of the STF image (TAG_STF)."
     ;;
   doctor)
     ui_usage "./zebrunner.sh doctor"

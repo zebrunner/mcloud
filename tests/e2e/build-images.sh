@@ -3,9 +3,9 @@
 # cloned into <dir>, tagged as mcloud (.env.original) and mcloud-agent (versions.yml) use them.
 # E2E_REF is the branch of every repository (develop), <REPOSITORY>_REF the one of a repository (e.g. STF_REF=fix/x,
 # MCLOUD_AGENT_REF=feat/y), also as the words of E2E_REFS ("STF_REF=fix/x MCLOUD_AGENT_REF=feat/y"); mcloud is this
-# checkout. A repository on develop gives the image its CI published, <VERSION>-develop-latest: the one of the commit
-# (its label org.opencontainers.image.version is <VERSION>-develop-<sha>) or, while the CI of the commit still runs, of
-# the commit before; the other branches are built. The uploader is pulled: artifacts-uploader is private.
+# checkout. A repository on develop gives the image its CI published, develop-latest: the one of the commit (its label
+# org.opencontainers.image.version is develop-<sha>) or, while the CI of the commit still runs, of the commit before;
+# the other branches are built. The uploader is pulled: artifacts-uploader is private.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -58,19 +58,17 @@ image() {
   local label
   local published
   local sha
-  local version
   BUILT=true
   if [[ "$(ref "$1")" == develop ]]; then
     sha="$(git -C "${DIR}/$1" rev-parse HEAD | cut -c 1-7)"
-    version="$(tr -d '[:space:]' < "${DIR}/$1/VERSION")"
-    published="public.ecr.aws/zebrunner/$1:${version}-develop-latest"
+    published="public.ecr.aws/zebrunner/$1:develop-latest"
     if docker pull --quiet "$published" > /dev/null 2>&1; then
       docker tag "$published" "public.ecr.aws/zebrunner/$1:$2"
       label="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$published")"
-      if [[ "$label" == "${version}-develop-${sha}" ]]; then
+      if [[ "$label" == "develop-${sha}" ]]; then
         log "$1:$2 is ${published} (${label})"
       else
-        log "$1:$2 is ${published} (${label}): ${sha} of develop is not published yet, an earlier commit"
+        log "$1:$2 is ${published} (${label}): an earlier commit, ${sha} of develop is not published yet or keeps its image"
       fi
       BUILT=false
       return

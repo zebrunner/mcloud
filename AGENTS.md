@@ -23,4 +23,5 @@ The rules of all the Zebrunner MCloud repositories, synced from [mcloud-conventi
 mcloud is the docker compose deployment of MCloud and its host scripts, no image; README.md documents it, its `## Development` section the `make` targets and what they check. The rules: [Host scripts](CONVENTIONS.md#host-scripts) and the rules of the repository at the end of `## Development`.
 
 - `make test` runs `zebrunner.sh` and the scripts of the services with stubs, no docker; `make docker` runs `DOCKER_TESTS`: the services are started and checked (`TAG_STF`, `TAG_SELENIUM_HUB` override the image tags).
+- `develop` takes `develop-latest` of stf, mcloud-grid and mcloud-mdm (`TAG_STF`, `TAG_SELENIUM_HUB`, `TAG_MDM`), never pinned there; `make release` pins them to the latest releases with the hook `tests/release_pins.sh` (README.md#development). `./zebrunner.sh version` is the release of the checkout of git (its tag), else `develop-<sha>`.
 - `tests/e2e/farm_test.sh` changes the machine (the ports, udev, `zebrunner-farm`): it runs in CI (`.github/workflows/e2e.yml`) and only on disposable machines.
