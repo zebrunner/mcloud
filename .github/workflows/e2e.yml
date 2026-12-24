@@ -8,6 +8,10 @@ on:
     branches: [develop, main, master]
   pull_request:
     branches: [develop, main, master]
+  # the merge queue (README.md#the-merge-queue of mcloud-conventions)
+  merge_group:
+    types: [checks_requested]
+    branches: [develop, main]
   # the develop branches of the other repositories change every day
   schedule:
     - cron: "0 3 * * *"
@@ -19,7 +23,8 @@ on:
       refs:
         description: The branches of single repositories (E2E_REFS), e.g. STF_REF=fix/x MCLOUD_AGENT_REF=feat/y
         default: ""
-# a new push to a pull request cancels its outdated run, runs of the branches themselves are kept
+# a new push to a pull request cancels its outdated run, runs of the branches themselves and of the merge groups (each
+# its own ref gh-readonly-queue/...) are kept
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

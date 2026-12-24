@@ -8,9 +8,10 @@
 #   make attest-macos REF=<ref>  a branch of origin, a tag or a commit, in a temporary worktree
 # A tree that this login has already attested (on a parent of the commit or earlier on this Mac,
 # ATTEST_CACHE_DIR) is not tested again: its status is copied to the commit (ATTEST_RETEST=true tests it again).
-# Then the runs of CI of the commit whose macOS tests wait for the runner or were cancelled are run again, all their
-# jobs, so that their macos-gate takes the status (ATTEST_RERUN=false leaves them as they are); a failure of the tests
-# on the macOS runner is only reported.
+# Then the runs of CI of the commit whose macOS tests wait for the runner or were cancelled run their job macos-gate
+# again, and the jobs after it, so that it takes the status (ATTEST_RERUN=false leaves them as they are): Re-run all
+# jobs would delete the records of the tested trees of the run, and its Linux tests would run again. A failure of the
+# tests on the macOS runner is only reported.
 # Keep it compatible with the macOS system bash 3.2.
 
 CONTEXT="tests (macos-local)"
@@ -58,17 +59,23 @@ attested() {
     select(.state == \"success\" and (.description // \"\" | startswith(\"tree ${tree},\"))) | .description" 2> /dev/null
 }
 
-# macos_jobs <run id>: the status and the conclusion of the macOS tests of the latest attempt of the run, a line each
-macos_jobs() {
-  gh api "repos/${repo}/actions/runs/$1/jobs?per_page=100" \
-    --jq '.jobs[] | select(.name | startswith("tests (macos-")) | "\(.status) \(.conclusion // "")"'
+# run_jobs <run id>: the macOS tests and macos-gate (`macos-gate / macos-gate` of the reusable workflow) of the latest
+# attempt of the run, a line each: `macos <status> <conclusion>` or `gate <job id>`
+run_jobs() {
+  gh api "repos/${repo}/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] |
+    if (.name | startswith("tests (macos-")) then "macos \(.status) \(.conclusion // "")"
+    elif (.name == "macos-gate" or (.name | startswith("macos-gate /"))) then "gate \(.id)"
+    else empty end'
 }
 
-# rerun <run id> <status>: the run cancelled when it is not completed, then all its jobs run again
+# rerun <run id> <status> <job id>: the run cancelled when it is not completed, then the job macos-gate and the jobs
+# after it run again; the records of the tested trees of the run (its artifacts) stay, unlike with Re-run all jobs
 rerun() {
   local id="$1"
   local status="$2"
+  local gate="$3"
   local polls=0
+  [[ -n "$gate" ]] || return 1
   if [[ "$status" != completed ]]; then
     gh api --method POST "repos/${repo}/actions/runs/${id}/cancel" > /dev/null || return 1
     until [[ "$(gh api "repos/${repo}/actions/runs/${id}" --jq .status)" == completed ]]; do
@@ -77,23 +84,28 @@ rerun() {
       sleep "$POLL_SECONDS"
     done
   fi
-  gh api --method POST "repos/${repo}/actions/runs/${id}/rerun" > /dev/null
+  gh api --method POST "repos/${repo}/actions/jobs/${gate}/rerun" > /dev/null
 }
 
 # rerun_runs: the runs of CI of the commit whose macOS tests wait for the runner or were cancelled run again; a macOS
 # runner that runs the tests is left alone, a failure of the tests on the runner is only reported
 rerun_runs() {
-  local runs id status jobs action job_status conclusion
+  local runs id status jobs action kind job_status conclusion gate
   if ! runs="$(gh api "repos/${repo}/actions/runs?head_sha=${sha}&per_page=100" \
     --jq '.workflow_runs[] | "\(.id) \(.status)"')"; then
-    say "the runs of CI of ${sha:0:7} are not read: run them again by hand (Re-run all jobs)"
+    say "the runs of CI of ${sha:0:7} are not read: run their job macos-gate again by hand (Re-run job)"
     return 0
   fi
   while read -r id status; do
     [[ -n "$id" ]] || continue
-    jobs="$(macos_jobs "$id")" || continue
+    jobs="$(run_jobs "$id")" || continue
     action=""
-    while read -r job_status conclusion; do
+    gate=""
+    while read -r kind job_status conclusion; do
+      if [[ "$kind" == gate ]]; then
+        gate="$job_status"
+        continue
+      fi
       case "${job_status}:${conclusion}" in
       in_progress:*) action=running ;;
       completed:failure) action=failed ;;
@@ -104,14 +116,14 @@ rerun_runs() {
     done <<< "$jobs"
     case "$action" in
     rerun)
-      if rerun "$id" "$status"; then
-        say "the run ${id} of CI runs again (all the jobs): its macos-gate takes the status"
+      if rerun "$id" "$status" "$gate"; then
+        say "the run ${id} of CI runs macos-gate and the jobs after it again: macos-gate takes the status"
       else
-        say "the run ${id} of CI was not run again: Re-run all jobs by hand"
+        say "the run ${id} of CI was not run again: run its job macos-gate again by hand (Re-run job)"
       fi
       ;;
     failed)
-      say "the run ${id} of CI: the macOS runner failed the tests, see its log (Re-run all jobs takes the status)"
+      say "the run ${id} of CI: the macOS runner failed the tests, see its log (Re-run job macos-gate takes the status)"
       ;;
     esac
   done <<< "$runs"
@@ -198,7 +210,7 @@ fi
 mkdir -p "${CACHE_DIR}/${repo}" && echo "${on:-$sha}" > "${CACHE_DIR}/${repo}/${tree}"
 
 if [[ "$ATTEST_RERUN" == false ]]; then
-  say "the runs of CI started before take the status after Re-run all jobs, not after Re-run failed jobs"
+  say "the runs of CI started before take the status after Re-run job of macos-gate, not after Re-run failed jobs"
 else
   rerun_runs
 fi
