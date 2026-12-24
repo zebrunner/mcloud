@@ -1,19 +1,24 @@
 #!/bin/bash
 # Tests of tests/release_pins.sh, the hook of make release, with gh and docker stubs on a copy of .env.original and
-# README.md: TAG_STF, TAG_SELENIUM_HUB and TAG_MDM are pinned to the latest releases of their repositories, a missing
-# release or image fails it and changes nothing.
+# README.md: TAG_STF, TAG_SELENIUM_HUB and TAG_MDM are pinned to the latest releases of their repositories (the GitHub
+# release marked Latest), a missing release or image fails it and changes nothing.
 source "$(dirname "$0")/lib.sh"
 cd "$REPO" || exit 1
+
+require_cmd jq
 
 DIGEST="sha256:$(printf '1%.0s' {1..64})"
 TREE="${WORK}/tree"
 VARIABLES="TAG_STF TAG_SELENIUM_HUB TAG_MDM"
 
-# gh: the tags of ${WORK}/tags-<repository>, fails without the file; docker: a digest for the images of ${WORK}/images,
-# fails for another one
+# gh api graphql: the latest release of ${WORK}/latest-<repository> through the filter of --jq (none with an empty
+# file), fails without the file; docker: a digest for the images of ${WORK}/images, fails for another one
 stub gh "(IFS='|'; echo \"gh|\$*\") >> '${WORK}/calls.log'
-repo=\"\${3#repos/zebrunner/}\"
-cat '${WORK}/tags-'\"\${repo%%/*}\" 2> /dev/null"
+for arg; do [[ \"\$arg\" != name=* ]] || repo=\"\${arg#name=}\"; done
+[[ -f '${WORK}/latest-'\"\$repo\" ]] || exit 1
+while [[ \$# -gt 0 && \"\$1\" != --jq ]]; do shift; done
+jq -n --arg tag \"\$(cat '${WORK}/latest-'\"\$repo\")\" \\
+  '{data: {repository: {latestRelease: (if \$tag == \"\" then null else {tagName: \$tag} end)}}}' | jq -r \"\$2\""
 stub docker "(IFS='|'; echo \"docker|\$*\") >> '${WORK}/calls.log'
 grep -qxF \"\${@: -1}\" '${WORK}/images' 2> /dev/null || exit 1
 echo '${DIGEST}'"
@@ -43,13 +48,19 @@ unchanged() {
   check "${1}: README.md is not changed" "" "$(diff README.md "${TREE}/README.md")"
 }
 
-# releases: the tags of the repositories and their published images
+# releases: the latest releases of the repositories and their published images
 releases() {
-  printf '%s\n' 3.2 v3.8.0 3.10 3.9.1 3.10-rc1 develop 2.4.6 > "${WORK}/tags-stf"
-  printf '%s\n' 3.5.1 3.2 3.5 > "${WORK}/tags-mcloud-grid"
-  printf '%s\n' 1.0.3 1.0 0.9 > "${WORK}/tags-mcloud-mdm"
-  printf '%s\n' public.ecr.aws/zebrunner/stf:3.10 public.ecr.aws/zebrunner/mcloud-grid:3.5.1 \
+  echo 3.10 > "${WORK}/latest-stf"
+  echo 3.2 > "${WORK}/latest-mcloud-grid"
+  echo 1.0.3 > "${WORK}/latest-mcloud-mdm"
+  printf '%s\n' public.ecr.aws/zebrunner/stf:3.10 public.ecr.aws/zebrunner/mcloud-grid:3.2 \
     public.ecr.aws/zebrunner/mcloud-mdm:1.0.3 > "${WORK}/images"
+}
+
+# latest <repository>: the call of gh of the latest release of the repository
+latest() {
+  # shellcheck disable=SC2016 # the variables of GraphQL
+  echo "api|graphql|-f|owner=zebrunner|-f|name=$1|-f|query=query(\$owner: String!, \$name: String!) { repository(owner: \$owner, name: \$name) { latestRelease { tagName } } }|--jq|.data.repository.latestRelease.tagName // \"\""
 }
 
 section "the pins of develop"
@@ -57,16 +68,15 @@ releases
 tree
 out="$(pins 3.5)"
 check "the hook passes" "0" "$(cat "${WORK}/status")"
-check "the tags of the repositories" \
-  "api|--paginate|repos/zebrunner/stf/tags?per_page=100|--jq|.[].name
-api|--paginate|repos/zebrunner/mcloud-grid/tags?per_page=100|--jq|.[].name
-api|--paginate|repos/zebrunner/mcloud-mdm/tags?per_page=100|--jq|.[].name" "$(calls gh)"
-check "the images of the highest releases (3.10, not 3.9.1, not v3.8.0)" \
+check "the latest releases of the repositories" "$(latest stf)
+$(latest mcloud-grid)
+$(latest mcloud-mdm)" "$(calls gh)"
+check "the images of the latest releases" \
   "buildx|imagetools|inspect|--format|{{.Manifest.Digest}}|public.ecr.aws/zebrunner/stf:3.10
-buildx|imagetools|inspect|--format|{{.Manifest.Digest}}|public.ecr.aws/zebrunner/mcloud-grid:3.5.1
+buildx|imagetools|inspect|--format|{{.Manifest.Digest}}|public.ecr.aws/zebrunner/mcloud-grid:3.2
 buildx|imagetools|inspect|--format|{{.Manifest.Digest}}|public.ecr.aws/zebrunner/mcloud-mdm:1.0.3" "$(calls docker)"
 check "TAG_STF is the release of stf" "3.10 | \`TAG_STF\` | \`3.10\` |" "$(tag TAG_STF)"
-check "TAG_SELENIUM_HUB is the release of mcloud-grid" "3.5.1 | \`TAG_SELENIUM_HUB\` | \`3.5.1\` |" "$(tag TAG_SELENIUM_HUB)"
+check "TAG_SELENIUM_HUB is the release of mcloud-grid" "3.2 | \`TAG_SELENIUM_HUB\` | \`3.2\` |" "$(tag TAG_SELENIUM_HUB)"
 check "TAG_MDM is the release of mcloud-mdm" "1.0.3 | \`TAG_MDM\` | \`1.0.3\` |" "$(tag TAG_MDM)"
 check "nothing else changes in .env.original" "" \
   "$(diff <(grep -vE '^TAG_(STF|SELENIUM_HUB|MDM)=' .env.original) <(grep -vE '^TAG_(STF|SELENIUM_HUB|MDM)=' "${TREE}/.env.original"))"
@@ -87,7 +97,7 @@ done
 rm -f "${TREE}"/*.bak
 pins 3.5.1 > /dev/null
 check "the pins of the release before (main merged into develop): pinned again" \
-  "0 3.10 | \`TAG_STF\` | \`3.10\` | 3.5.1 | \`TAG_SELENIUM_HUB\` | \`3.5.1\` | 1.0.3 | \`TAG_MDM\` | \`1.0.3\` |" \
+  "0 3.10 | \`TAG_STF\` | \`3.10\` | 3.2 | \`TAG_SELENIUM_HUB\` | \`3.2\` | 1.0.3 | \`TAG_MDM\` | \`1.0.3\` |" \
   "$(cat "${WORK}/status") $(tag TAG_STF) $(tag TAG_SELENIUM_HUB) $(tag TAG_MDM)"
 
 section "refused"
@@ -99,30 +109,30 @@ for args in "" "3" "3.5-rc1" "v3.5" "3.5 3.6"; do
   check "arguments '${args}': refused" "1" "$(cat "${WORK}/status")"
   check_contains "arguments '${args}': the usage" "release_pins: usage: tests/release_pins.sh <X.Y or X.Y.Z>" "$out"
 done
-check "a refused version reads no tag" "" "$(calls gh)"
+check "a refused version reads no release" "" "$(calls gh)"
 unchanged "a refused version"
 
-printf '%s\n' v1.1.0 develop > "${WORK}/tags-mcloud-mdm"
+echo v1.1.0 > "${WORK}/latest-mcloud-mdm"
 out="$(pins 3.5)"
-check "no release of mcloud-mdm: fails" "1" "$(cat "${WORK}/status")"
-check_contains "no release: the error" "release_pins: zebrunner/mcloud-mdm has no release (a tag X.Y or X.Y.Z): release it first" "$out"
+check "a latest release of mcloud-mdm that is not a version: fails" "1" "$(cat "${WORK}/status")"
+check_contains "a latest release that is not a version: the error" \
+  "release_pins: zebrunner/mcloud-mdm has no release (its latest GitHub release is not a tag X.Y or X.Y.Z: 'v1.1.0'): release it first" "$out"
+unchanged "a latest release that is not a version"
+releases
+
+: > "${WORK}/latest-mcloud-grid"
+out="$(pins 3.5)"
+check "no release of mcloud-grid: fails" "1" "$(cat "${WORK}/status")"
+check_contains "no release: the error" "release_pins: zebrunner/mcloud-grid has no release" "$out"
 unchanged "no release"
 releases
 
-: > "${WORK}/tags-mcloud-grid"
-pins 3.5 > /dev/null
-check "no tag at all: fails" "1" "$(cat "${WORK}/status")"
-unchanged "no tag"
-releases
-
-rm -f "${WORK}/tags-stf"
-stub gh "exit 1"
+rm -f "${WORK}/latest-stf"
 out="$(pins 3.5)"
-check "the tags are not read: fails" "1" "$(cat "${WORK}/status")"
-check_contains "the tags are not read: the error" "release_pins: the tags of zebrunner/stf are not read: gh auth status" "$out"
-unchanged "the tags are not read"
-stub gh "repo=\"\${3#repos/zebrunner/}\"
-cat '${WORK}/tags-'\"\${repo%%/*}\" 2> /dev/null"
+check "the latest release is not read: fails" "1" "$(cat "${WORK}/status")"
+check_contains "the latest release is not read: the error" \
+  "release_pins: the latest release of zebrunner/stf is not read: gh auth status" "$out"
+unchanged "the latest release is not read"
 releases
 
 grep -v mcloud-mdm "${WORK}/images" > "${WORK}/images.new" && mv "${WORK}/images.new" "${WORK}/images"

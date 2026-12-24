@@ -2,7 +2,7 @@
 # tests/release_pins.sh <version>: the hook of make release (tests/release.sh, CONVENTIONS.md#versions), run at the top
 # of the worktree of the branch release-<version>: TAG_STF, TAG_SELENIUM_HUB and TAG_MDM of .env.original and of the
 # table of README.md are pinned to the latest releases of zebrunner/stf, zebrunner/mcloud-grid and zebrunner/mcloud-mdm
-# (the highest tag of numbers of each one). develop takes develop-latest and never gets the pins (README.md#development).
+# (the GitHub release marked Latest of each one). develop takes develop-latest and never gets the pins (README.md#development).
 # It fails, and changes nothing, when a repository has no release or the image of its release is not published. The
 # changes are left to tests/release.sh, which commits them.
 # Keep it compatible with the macOS system bash 3.2.
@@ -13,6 +13,10 @@ TAG_SELENIUM_HUB zebrunner/mcloud-grid public.ecr.aws/zebrunner/mcloud-grid
 TAG_MDM zebrunner/mcloud-mdm public.ecr.aws/zebrunner/mcloud-mdm"
 ENV_FILE=.env.original
 README=README.md
+# the tag of the latest release of a repository (the GitHub release marked Latest: published, not a draft, not a
+# prerelease), null without a release; the same as tests/release.sh
+# shellcheck disable=SC2016 # the variables of GraphQL
+LATEST_QUERY='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { latestRelease { tagName } } }'
 
 # die <message>: prints the error and exits with 1
 die() {
@@ -25,34 +29,14 @@ say() {
   echo "release_pins: $1"
 }
 
-# greater <a> <b>: the version a is greater than b, a missing number is 0 (3.2 is 3.2.0), as tests/release.sh
-greater() {
-  local IFS=. i x y
-  local -a a b
-  read -r -a a <<< "$1"
-  read -r -a b <<< "$2"
-  for ((i = 0; i < ${#a[@]} || i < ${#b[@]}; i++)); do
-    x=$((10#${a[i]:-0}))
-    y=$((10#${b[i]:-0}))
-    if ((x != y)); then
-      ((x > y))
-      return
-    fi
-  done
-  return 1
-}
-
-# latest_release <repository>: the highest tag of numbers of the repository of GitHub
+# latest_release <repository>: the latest release of the repository of GitHub, its GitHub release marked Latest
+# (CONVENTIONS.md#versions); a tag without a GitHub release or an older release of an earlier numbering is not one
 latest_release() {
-  local tags tag latest=""
-  tags="$(gh api --paginate "repos/$1/tags?per_page=100" --jq '.[].name')" || die "the tags of $1 are not read: gh auth status"
-  while read -r tag; do
-    [[ "$tag" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-    if [[ -z "$latest" ]] || greater "$tag" "$latest"; then
-      latest="$tag"
-    fi
-  done <<< "$tags"
-  [[ -n "$latest" ]] || die "$1 has no release (a tag X.Y or X.Y.Z): release it first"
+  local latest
+  latest="$(gh api graphql -f owner="${1%/*}" -f name="${1#*/}" -f query="$LATEST_QUERY" \
+    --jq '.data.repository.latestRelease.tagName // ""')" || die "the latest release of $1 is not read: gh auth status"
+  [[ "$latest" =~ ^[0-9]+(\.[0-9]+)*$ ]] ||
+    die "$1 has no release (its latest GitHub release is not a tag X.Y or X.Y.Z: '${latest}'): release it first"
   echo "$latest"
 }
 
