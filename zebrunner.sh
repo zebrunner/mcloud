@@ -242,6 +242,7 @@ setup() {
   write_grid_env
   write_trusted_proxies
   write_nodes_grid
+  write_metrics_conf
   protect_files
 
   ui_section "Next steps" "3/3"
@@ -320,7 +321,7 @@ shutdown() {
   rm -f configuration/stf-proxy/nginx.conf configuration/stf-proxy/nginx.conf.previous configuration/stf-proxy/nginx.conf.sha256
   rm -f configuration/adb-relay/stf-token
   rm -f "$WG_KEY_FILE" "$WG_TOKEN_FILE" "$WG_STF_API_ENV"
-  rm -f grid.env configuration/stf-proxy/grid-auth.conf "$TRUSTED_PROXIES_CONF" "$NODES_GRID_CONF"
+  rm -f grid.env configuration/stf-proxy/grid-auth.conf "$TRUSTED_PROXIES_CONF" "$NODES_GRID_CONF" "$METRICS_CONF"
   # the copy of the CA of the certificate; the certificate and its CA (ca.crt) are the ones of the user
   rm -f "$TRUST_DIR"/ca-*.pem
   # the secrets of the MDM go with its volumes; the agent APK of configuration/mdm/android is kept
@@ -400,6 +401,13 @@ start() {
   if [[ "$nodes_grid" != "$(cat "$NODES_GRID_CONF" 2> /dev/null)" ]]; then
     reload_proxy=1
   fi
+  # METRICS_ENABLED, METRICS_TOKEN and STF_TOKEN of variables.env may have changed since the setup (README.md#metrics)
+  local metrics
+  metrics="$(cat "$METRICS_CONF" 2> /dev/null)"
+  write_metrics_conf || return 1
+  if [[ "$metrics" != "$(cat "$METRICS_CONF" 2> /dev/null)" ]]; then
+    reload_proxy=1
+  fi
   check_htpasswd
   check_agents_address
   check_public_mock
@@ -421,6 +429,7 @@ start() {
   local no_trust=""
   local no_relay=""
   local no_nodes_grid=""
+  local no_metrics=""
   if [[ -n "$MDM_ON" ]] && ! grep -q 'include /etc/nginx/mdm/' configuration/stf-proxy/nginx.conf 2> /dev/null; then
     no_mdm=1
   fi
@@ -436,7 +445,11 @@ start() {
     ! grep -q 'include /etc/nginx/nodes-grid.conf' configuration/stf-proxy/nginx.conf; then
     no_nodes_grid=1
   fi
-  if [[ -n "${no_mdm}${no_trust}${no_relay}${no_nodes_grid}" ]]; then
+  if [[ -f configuration/stf-proxy/nginx.conf ]] &&
+    ! grep -q 'include /etc/nginx/metrics.conf' configuration/stf-proxy/nginx.conf; then
+    no_metrics=1
+  fi
+  if [[ -n "${no_mdm}${no_trust}${no_relay}${no_nodes_grid}${no_metrics}" ]]; then
     if nginx_conf_generated; then
       local protocol=http
       if grep -q '^STF_URL=https://' .env; then
@@ -457,6 +470,9 @@ start() {
       fi
       if [[ -n "$no_nodes_grid" ]] && wg_on; then
         echo_warning "configuration/stf-proxy/nginx.conf was changed by hand and has no include of nodes-grid.conf: /grid/register and /grid/api/proxy stay open on STF_PORT although every node registers through the WireGuard tunnel. Run ./zebrunner.sh setup, it writes the new one and keeps this one as nginx.conf.previous (README.md#grid-of-the-nodes)."
+      fi
+      if [[ -n "$no_metrics" ]] && metrics_on; then
+        echo_warning "configuration/stf-proxy/nginx.conf was changed by hand and has no include of metrics.conf: the metrics of the farm are not served (METRICS_ENABLED=true). Run ./zebrunner.sh setup, it writes the new one and keeps this one as nginx.conf.previous (README.md#metrics)."
       fi
     fi
   fi
@@ -1317,7 +1333,7 @@ protect_files() {
     configuration/stf-proxy/nginx.conf configuration/stf-proxy/nginx.conf.bak configuration/stf-proxy/nginx.conf.previous \
     configuration/stf-proxy/nginx.conf.sha256 configuration/stf-proxy/nginx.conf.sha256.bak \
     configuration/adb-relay/stf-token "$WG_KEY_FILE" "$WG_TOKEN_FILE" configuration/stf-proxy/ssl/ssl.crt \
-    configuration/stf-proxy/ssl/ssl.crt.bak grid.env configuration/stf-proxy/grid-auth.conf \
+    configuration/stf-proxy/ssl/ssl.crt.bak grid.env configuration/stf-proxy/grid-auth.conf "$METRICS_CONF" \
     configuration/stf-proxy/ssl/ssl.key configuration/stf-proxy/ssl/ssl.key.bak "$TRUST_CA" "${TRUST_CA}.bak" "$TRUST_DIR"/ca-*.pem \
     backup/rethinkdb.tar.gz \
     "$MDM_ENV" "${MDM_ENV}.bak" "${MDM_PROXY_DIR}/server-mdm.conf" "${MDM_ENV_DIR}"/*.env "$ACME_ENV" "${ACME_ENV}.bak" \
@@ -1329,7 +1345,7 @@ protect_files() {
       chown "$owner" "$file"
     fi
     case "$file" in
-    variables.env* | grid.env | */grid-auth.conf | backup/settings.env* | */ssl.key* | */stf-token | */private-key | backup/rethinkdb.tar.gz | \
+    variables.env* | grid.env | */grid-auth.conf | */metrics.conf | backup/settings.env* | */ssl.key* | */stf-token | */private-key | backup/rethinkdb.tar.gz | \
       mdm.env* | */server-mdm.conf | "${MDM_ENV_DIR}"/*.env | acme.env* | "${BACKUP_ENCRYPTED_DIR}"/*)
       chmod 600 "$file" 2> /dev/null
       ;;
@@ -1815,8 +1831,8 @@ grid_setting() {
   done
 }
 
-# write_grid_env: grid.env, the env file of mcloud-grid (docker-compose.yml): the lines of STF_TOKEN and
-# PLAYWRIGHT_ENABLED of variables.env and its settings (GRID_SETTINGS, grid_setting), the only variables of it the grid
+# write_grid_env: grid.env, the env file of mcloud-grid (docker-compose.yml): the lines of STF_TOKEN, PLAYWRIGHT_ENABLED
+# and METRICS_ENABLED of variables.env and its settings (GRID_SETTINGS, grid_setting), the only variables of it the grid
 # reads, so the grid gets none of the other secrets, and GRID_AUTH_SECRET (README.md#access-to-the-grid), which
 # configuration/stf-proxy/grid-auth.conf gives stf-proxy; both readable for their owner only. A variables.env of an earlier MCloud gets a new GRID_AUTH_SECRET. Fails
 # when they cannot be written (the grid would start with an old token) and for a nginx.conf of an earlier MCloud, which
@@ -1835,7 +1851,7 @@ write_grid_env() {
   fi
   if ! (umask 077 && {
     echo "# written by ./zebrunner.sh setup and start from variables.env: change variables.env, then ./zebrunner.sh restart"
-    grep -E '^(STF_TOKEN|PLAYWRIGHT_ENABLED)=' variables.env || true
+    grep -E '^(STF_TOKEN|PLAYWRIGHT_ENABLED|METRICS_ENABLED)=' variables.env || true
     local name
     for name in "${GRID_SETTINGS[@]}"; do
       grid_setting "$name"
@@ -1923,6 +1939,64 @@ write_nodes_grid() {
     ui_callout error "${NODES_GRID_CONF} is not writable for $(id -un): remove it (rm -f ${NODES_GRID_CONF}) and run ./zebrunner.sh start (README.md#troubleshooting)."
     return 1
   fi
+}
+
+# variable_value <name>: the value of the last line of the variable in variables.env, without its quotes
+variable_value() {
+  local value
+  value="$(sed -n "s/^${1}=//p" variables.env 2> /dev/null | tail -n 1)"
+  value="${value//\'/}"
+  printf '%s' "${value//\"/}"
+}
+
+# metrics_on: succeeds with METRICS_ENABLED=true of variables.env (README.md#metrics)
+metrics_on() {
+  [[ "$(variable_value METRICS_ENABLED)" == "true" ]]
+}
+
+# write_metrics_conf: configuration/stf-proxy/metrics.conf of stf-proxy from METRICS_ENABLED, METRICS_TOKEN and STF_TOKEN
+# of variables.env (README.md#metrics): with the metrics on, $metrics_token is the token Prometheus sends as Bearer and
+# $metrics_stf_authorization the access token of the admin stf-proxy asks STF for its metrics with; off, the paths of the
+# metrics answer 404 (a map of the token by the header would not take a long token: map_hash_bucket_size). An empty METRICS_TOKEN is generated; readable for its owner only. Fails for a METRICS_TOKEN nginx
+# would not read as one word (quotes, spaces, $) or shorter than 32 characters, and when the file cannot be written
+write_metrics_conf() {
+  local enabled=0
+  local token=""
+  local stf_token=""
+  if metrics_on; then
+    enabled=1
+    token="$(variable_value METRICS_TOKEN)"
+    if [[ -z "$token" && -f variables.env ]]; then
+      token="$(random_string 48)"
+      set_line variables.env "METRICS_TOKEN=${token}"
+    fi
+    if [[ ! "$token" =~ ^[A-Za-z0-9._~+/=-]{32,}$ ]]; then
+      ui_callout error "METRICS_TOKEN of variables.env has ${#token} characters or others than letters, digits and ._~+/=-: it is at least 32 of them, or empty for a new one (README.md#metrics)."
+      return 1
+    fi
+    stf_token="$(variable_value STF_TOKEN)"
+    if [[ ! "$stf_token" =~ ^[A-Za-z0-9._~+/=-]*$ ]]; then
+      ui_callout error "STF_TOKEN of variables.env has characters others than letters, digits and ._~+/=-: it is an access token of STF (README.md#stf_token)."
+      return 1
+    fi
+  elif [[ -n "$(variable_value METRICS_ENABLED)" && "$(variable_value METRICS_ENABLED)" != "false" ]]; then
+    echo_warning "METRICS_ENABLED of variables.env is '$(variable_value METRICS_ENABLED)': true or false, the metrics stay off (README.md#metrics)."
+  fi
+  if ! (umask 077 && {
+    echo "# written by ./zebrunner.sh setup and start from METRICS_ENABLED, METRICS_TOKEN and STF_TOKEN of variables.env: the"
+    echo "# metrics of the farm for Prometheus with the metrics token as Bearer (README.md#metrics)"
+    # the variables of nginx
+    # shellcheck disable=SC2016
+    printf 'map "" $metrics_enabled {\n  default %s;\n}\n' "$enabled"
+    # shellcheck disable=SC2016
+    printf 'map "" $metrics_token {\n  default "%s";\n}\n' "$token"
+    # shellcheck disable=SC2016
+    printf 'map "" $metrics_stf_authorization {\n  default "%s";\n}\n' "${stf_token:+Bearer ${stf_token}}"
+  } 2> /dev/null > "$METRICS_CONF"); then
+    ui_callout error "${METRICS_CONF} is not writable for $(id -un): remove it (rm -f ${METRICS_CONF}) and run ./zebrunner.sh start (README.md#troubleshooting)."
+    return 1
+  fi
+  chmod 600 "$METRICS_CONF"
 }
 
 # valid_port_range <first>-<last>: succeeds for a range of the ports 1024-65535
@@ -2447,6 +2521,8 @@ cd "$BASEDIR" || exit
 TRUSTED_PROXIES_CONF="configuration/stf-proxy/trusted-proxies.conf"
 # the grid of the nodes on STF_PORT, closed with the WireGuard tunnel (README.md#grid-of-the-nodes), written by setup and start
 NODES_GRID_CONF="configuration/stf-proxy/nodes-grid.conf"
+# the metrics of the farm for Prometheus (README.md#metrics), written by setup and start
+METRICS_CONF="configuration/stf-proxy/metrics.conf"
 
 # shellcheck source=patch/utility.sh
 source patch/utility.sh

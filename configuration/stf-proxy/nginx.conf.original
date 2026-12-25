@@ -31,6 +31,11 @@ http {
   # answer 404 here (README.md#grid-of-the-nodes); ./zebrunner.sh setup and start write it from NODES_WIREGUARD of .env
   include /etc/nginx/nodes-grid.conf;
 
+  # the metrics of the farm for Prometheus (README.md#metrics): $metrics_enabled, $metrics_token (the metrics token
+  # Prometheus sends as Bearer) and $metrics_stf_authorization (the access token of the admin for the metrics of STF);
+  # ./zebrunner.sh setup and start write it from METRICS_ENABLED, METRICS_TOKEN and STF_TOKEN of variables.env
+  include /etc/nginx/metrics.conf;
+
   # the scheme of the client for STF and HSTS: the one of this server, or X-Forwarded-Proto of a trusted proxy in front of
   # it; the header of any other client is ignored, as are its X-Forwarded-For and X-Real-IP: every location gives the
   # units the address of the client as $remote_addr
@@ -326,6 +331,45 @@ http {
       proxy_connect_timeout   60;
       proxy_send_timeout      300;
       proxy_read_timeout      300;
+    }
+
+    # the metrics of the farm for Prometheus (README.md#metrics): the metrics token as Bearer, never an access token of STF;
+    # 404 with METRICS_ENABLED=false, 401 without the token. The grid gets the admin of the metrics with the secret of
+    # this proxy, STF the access token of the admin: no header of the client reaches them
+    location = /mcloud/metrics/grid {
+      if ($metrics_enabled = 0) {
+        return 404;
+      }
+      if ($http_authorization != "Bearer $metrics_token") {
+        return 401;
+      }
+      set $upstream_hub mcloud-grid:4444;
+      proxy_pass http://$upstream_hub/grid/admin/MetricsServlet;
+      proxy_http_version 1.1;
+      proxy_pass_request_headers off;
+      proxy_set_header X-MCloud-Auth $grid_auth_secret;
+      proxy_set_header X-MCloud-User metrics;
+      proxy_set_header X-MCloud-Admin true;
+      proxy_connect_timeout   10;
+      proxy_read_timeout      30;
+    }
+
+    location = /mcloud/metrics/stf {
+      if ($metrics_enabled = 0) {
+        return 404;
+      }
+      if ($http_authorization != "Bearer $metrics_token") {
+        return 401;
+      }
+      set $upstream_stf_api stf-api:3000;
+      proxy_pass http://$upstream_stf_api/api/v1/metrics;
+      proxy_http_version 1.1;
+      proxy_pass_request_headers off;
+      proxy_set_header Host stf-proxy;
+      proxy_set_header Authorization $metrics_stf_authorization;
+      proxy_set_header X-Forwarded-Proto $forwarded_proto;
+      proxy_connect_timeout   10;
+      proxy_read_timeout      30;
     }
 
     # the other routes of the hub (its API, the registration of the nodes, /lifecycle-manager) are not for the users
