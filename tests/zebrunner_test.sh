@@ -332,8 +332,9 @@ check "the lines of the setup fit 80 columns" "" \
 check "the Playwright sessions are off by default" "false" "$(value variables.env PLAYWRIGHT_ENABLED)"
 grid_secret="$(value variables.env GRID_AUTH_SECRET)"
 check "the secret of the grid is generated" "48" "${#grid_secret}"
-check "the grid gets STF_TOKEN, PLAYWRIGHT_ENABLED, its settings and GRID_AUTH_SECRET of variables.env only" "STF_TOKEN=
+check "the grid gets STF_TOKEN, PLAYWRIGHT_ENABLED, METRICS_ENABLED, its settings and GRID_AUTH_SECRET of variables.env only" "STF_TOKEN=
 PLAYWRIGHT_ENABLED=false
+METRICS_ENABLED=false
 GRID_NEW_SESSION_WAIT_TIMEOUT=600000
 CHECK_APPIUM_STATUS=true
 GRID_AUTH_SECRET=${grid_secret}" "$(grep -v '^#' "${MCLOUD}/grid.env")"
@@ -379,6 +380,7 @@ check "the Playwright sessions stay on" "true" "$(value variables.env PLAYWRIGHT
 check "the option of the Playwright sessions is in variables.env once" "1" "$(grep -c '^PLAYWRIGHT_ENABLED=' "${MCLOUD}/variables.env")"
 check "the grid gets the kept STF_TOKEN, PLAYWRIGHT_ENABLED and GRID_AUTH_SECRET" "STF_TOKEN=api-token
 PLAYWRIGHT_ENABLED=true
+METRICS_ENABLED=false
 GRID_NEW_SESSION_WAIT_TIMEOUT=600000
 CHECK_APPIUM_STATUS=true
 GRID_AUTH_SECRET=${grid_secret}" "$(grep -v '^#' "${MCLOUD}/grid.env")"
@@ -544,6 +546,69 @@ check_contains "without the checksum another configuration is reported" "the pre
   "$output"
 check_not_contains "without the checksum another configuration is kept aside" "frame-ancestors" "$(cat "${conf}.previous")"
 rm -f "${conf}.previous"
+
+section "metrics"
+metrics="${MCLOUD}/configuration/stf-proxy/metrics.conf"
+# shellcheck disable=SC2016 # the variables of nginx
+check "the metrics are off by default: the paths answer 404" 'map "" $metrics_enabled {
+  default 0;
+}
+map "" $metrics_token {
+  default "";
+}
+map "" $metrics_stf_authorization {
+  default "";
+}' "$(grep -v '^#' "$metrics")"
+check "no metrics token without the metrics" "" "$(value variables.env METRICS_TOKEN)"
+check "the configuration of the metrics is readable for its owner only" "-rw-------" "$(mode configuration/stf-proxy/metrics.conf)"
+check_contains "stf-proxy includes the metrics" "include /etc/nginx/metrics.conf;" "$(cat "${MCLOUD}/configuration/stf-proxy/nginx.conf")"
+set_line "${MCLOUD}/variables.env" "METRICS_ENABLED=true"
+reset_calls
+zbr "" start > /dev/null
+metrics_token="$(value variables.env METRICS_TOKEN)"
+check "start makes the metrics token" "48" "${#metrics_token}"
+check "stf-proxy gets the metrics token and the access token of the admin for STF" "map \"\" \$metrics_enabled {
+  default 1;
+}
+map \"\" \$metrics_token {
+  default \"${metrics_token}\";
+}
+map \"\" \$metrics_stf_authorization {
+  default \"Bearer $(value variables.env STF_TOKEN)\";
+}" "$(grep -v '^#' "$metrics")"
+check "the grid gets the metrics on" "METRICS_ENABLED=true" "$(grep '^METRICS_ENABLED=' "${MCLOUD}/grid.env")"
+check "start reloads stf-proxy for the metrics" "exec|stf-proxy|nginx|-s|reload" "$(calls docker | grep '^exec|stf-proxy')"
+reset_calls
+zbr "" start > /dev/null
+check "start keeps the metrics token" "$metrics_token" "$(value variables.env METRICS_TOKEN)"
+check "start does not reload stf-proxy for unchanged metrics" "" "$(calls docker | grep '^exec|stf-proxy')"
+# a token nginx would not read as one word (it would be a part of the configuration of stf-proxy) is refused
+set_line "${MCLOUD}/variables.env" 'METRICS_TOKEN=0123456789abcdef0123456789abcdef"; }'
+check_contains "a metrics token of other characters is refused" "METRICS_TOKEN of variables.env has 35 characters or others" \
+  "$(zbr "" start)"
+check_not_contains "it does not reach stf-proxy" '"; }' "$(cat "$metrics")"
+set_line "${MCLOUD}/variables.env" "METRICS_TOKEN=${metrics_token}"
+# a generated configuration of an earlier MCloud has no include of the metrics: start writes the new one
+conf="${MCLOUD}/configuration/stf-proxy/nginx.conf"
+cp "$conf" "${WORK}/nginx.conf.metrics"
+grep -v 'include /etc/nginx/metrics.conf' "${WORK}/nginx.conf.metrics" > "$conf"
+sha256_of "$conf" > "${conf}.sha256"
+zbr "" start > /dev/null
+check "start writes the configuration with the metrics again" "$(cat "${WORK}/nginx.conf.metrics")" "$(cat "$conf")"
+grep -v 'include /etc/nginx/metrics.conf' "${WORK}/nginx.conf.metrics" > "$conf"
+echo "# a change by hand" >> "$conf"
+check_contains "a configuration changed by hand without the metrics is reported with the metrics on" \
+  "has no include of metrics.conf: the metrics of the farm are not served" "$(zbr "" start)"
+cp "${WORK}/nginx.conf.metrics" "$conf"
+sha256_of "$conf" > "${conf}.sha256"
+set_line "${MCLOUD}/variables.env" "METRICS_ENABLED=yes"
+check_contains "an invalid METRICS_ENABLED is reported" "METRICS_ENABLED of variables.env is 'yes': true or false, the metrics stay off" \
+  "$(zbr "" start)"
+check_contains "an invalid METRICS_ENABLED keeps the metrics off" "default 0;" "$(sed -n '/metrics_enabled/,/}/p' "$metrics")"
+set_line "${MCLOUD}/variables.env" "METRICS_ENABLED=false"
+zbr "" start > /dev/null
+check_not_contains "the metrics off: stf-proxy has no token" "$metrics_token" "$(cat "$metrics")"
+check "the metrics off keep the metrics token for the next time" "$metrics_token" "$(value variables.env METRICS_TOKEN)"
 
 section "setup without the secrets"
 for name in RETHINKDB_ENV_AUTHKEY STF_ZMQ_CURVE_SERVER_SECRET_KEY STF_ZMQ_CURVE_SERVER_PUBLIC_KEY STF_ZMQ_CURVE_SECRET_KEY; do
@@ -1080,7 +1145,7 @@ if docker compose version > /dev/null 2>&1; then
       <(docker compose --profile adb-relay config --services | sort))"
   # the variables of the grid, sorted; none of the secrets of STF, the secret of stf-proxy for the grid only
   check "the grid gets none of the secrets of variables.env" \
-    "CHECK_APPIUM_STATUS GRID_AUTH_SECRET GRID_NEW_SESSION_WAIT_TIMEOUT NODE_LEGACY_REGISTRATION PLAYWRIGHT_ENABLED STF_TOKEN STF_URL" \
+    "CHECK_APPIUM_STATUS GRID_AUTH_SECRET GRID_NEW_SESSION_WAIT_TIMEOUT METRICS_ENABLED NODE_LEGACY_REGISTRATION PLAYWRIGHT_ENABLED STF_TOKEN STF_URL" \
     "$(cd "$MCLOUD" && docker compose config --format json | python3 -c 'import json, sys
 print(" ".join(sorted(json.load(sys.stdin)["services"]["mcloud-grid"]["environment"])))')"
 else
@@ -1117,20 +1182,20 @@ zbr "" start > /dev/null
 check "start gives the grid its settings of variables.env with a value, the defaults of MCloud otherwise" \
   "GRID_NEW_SESSION_WAIT_TIMEOUT=600000
 CHECK_APPIUM_STATUS=false
-MCLOUD_LOG_LEVEL=FINE" "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env")"
+MCLOUD_LOG_LEVEL=FINE" "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|METRICS_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env")"
 # a variables.env of an earlier MCloud: no setting of the grid, the defaults of MCloud
 grep -v -E '^(GRID_NEW_SESSION_WAIT_TIMEOUT|CHECK_APPIUM_STATUS|MCLOUD_LOG_LEVEL|GRID_TIMEOUT)=' \
   "${WORK}/variables.env.saved" > "${MCLOUD}/variables.env"
 zbr "" start > /dev/null
 check "the grid of a variables.env of an earlier MCloud gets the defaults of MCloud" "GRID_NEW_SESSION_WAIT_TIMEOUT=600000
-CHECK_APPIUM_STATUS=true" "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env")"
+CHECK_APPIUM_STATUS=true" "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|METRICS_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env")"
 # every setting of variables.env.original uncommented: the grid gets its ones only, the setup reads and keeps them all
 cp "${WORK}/variables.env.saved" "${MCLOUD}/variables.env"
 sed -nE 's/^# ([A-Z_]+=)/\1/p' "${MCLOUD}/variables.env.original" >> "${MCLOUD}/variables.env"
 zbr "" start > /dev/null
 check "the grid gets every setting of the grid uncommented and no other" \
   "$(sed -n '/^GRID_SETTINGS=(/,/^)/p' "${MCLOUD}/zebrunner.sh" | sed '1d;$d' | tr -s ' \n' '\n' | grep . | sort | paste -sd ' ' -)" \
-  "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env" | cut -d= -f1 | sort | paste -sd ' ' -)"
+  "$(grep -v -E '^(#|STF_TOKEN=|PLAYWRIGHT_ENABLED=|METRICS_ENABLED=|GRID_AUTH_SECRET=)' "${MCLOUD}/grid.env" | cut -d= -f1 | sort | paste -sd ' ' -)"
 check "a value in single quotes goes to the grid as it is" "JAVA_HEAP_OPTS='-Xms1G -Xmx4G'" "$(grep '^JAVA_HEAP_OPTS=' "${MCLOUD}/grid.env")"
 zbr "$(answers "" "" "" "" "")" setup > /dev/null
 check "the setup keeps the uncommented settings" "'(memberOf=cn=mcloud,ou=groups,dc=example,dc=com)' 15" \
@@ -2294,6 +2359,12 @@ block() {
     "${MCLOUD}/configuration/stf-proxy/nginx.conf"
 }
 screen="$(block 'location ~ "^/d/')"
+for location in 'location = /mcloud/metrics/grid' 'location = /mcloud/metrics/stf'; do
+  check_contains "${location}: 404 without the metrics" "if (\$metrics_enabled = 0) {" "$(block "$location")"
+  # shellcheck disable=SC2016 # the variables of nginx
+  check_contains "${location}: the metrics token" 'if ($http_authorization != "Bearer $metrics_token") {' "$(block "$location")"
+  check_contains "${location}: no header of the client" "proxy_pass_request_headers off;" "$(block "$location")"
+done
 screen_auth="$(block "location = /_screen_auth")"
 check_not_contains "no list of the device hosts" "agent-hosts" "$conf"
 self="$(block "location ~* ^/api/v1/nodes/self")"
@@ -2406,7 +2477,7 @@ volume|rm|mcloud_stf-db-volume
 volume|rm|mcloud_stf-temp-volume" "$(docker_calls | grep -v -e '^volume|inspect|' -e '^volume|ls|')"
 for file in .env variables.env grid.env backup/settings.env configuration/stf-proxy/nginx.conf configuration/adb-relay/stf-token \
   configuration/stf-proxy/grid-auth.conf configuration/stf-proxy/nginx.conf.sha256 configuration/stf-proxy/trusted-proxies.conf \
-  configuration/stf-proxy/nodes-grid.conf; do
+  configuration/stf-proxy/nodes-grid.conf configuration/stf-proxy/metrics.conf; do
   check "shutdown removes ${file}" "no" "$([[ -e "${MCLOUD}/${file}" ]] && echo yes || echo no)"
 done
 

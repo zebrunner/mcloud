@@ -202,7 +202,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `AUTH_SYSTEM` | `auth-mock` | the sign-in unit of STF: `auth-mock`, `auth-oauth2` or `auth-ldap` of the [setup](#sign-in), `auth-zebrunner` in [Zebrunner CE](#zebrunner-ce) by default |
 | `AUTH_URL` | `auth/mock/` | the path of the sign-in: `auth/mock/`, `auth/oauth/`, `auth/ldap/`, `auth/zebrunner/` |
 
-`variables.env`, the settings of the STF units and of the grid: the STF units get all of them, the grid only `STF_TOKEN`, `PLAYWRIGHT_ENABLED`, its [settings](#more-settings) and `GRID_AUTH_SECRET`, which `setup` and `start` copy into `grid.env` (its env file, readable for its owner only), so it gets none of the other secrets; change them in `variables.env`, then `./zebrunner.sh restart`:
+`variables.env`, the settings of the STF units and of the grid: the STF units get all of them, the grid only `STF_TOKEN`, `PLAYWRIGHT_ENABLED`, `METRICS_ENABLED`, its [settings](#more-settings) and `GRID_AUTH_SECRET`, which `setup` and `start` copy into `grid.env` (its env file, readable for its owner only), so it gets none of the other secrets; change them in `variables.env`, then `./zebrunner.sh restart`:
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -546,9 +546,42 @@ https://<user>:<token>@<host>:<port>/mcloud/wd/hub
 - The grid keeps the reservation of the device of a session in STF while the session runs (`STF_TIMEOUT` counts the time without a message for the device, a test sends none), and ends a session whose device is released in STF meanwhile, see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#stf-and-device-health).
 - The port of the nodes (`4446`) serves the registration of the nodes only. A `configuration/stf-proxy/nginx.conf` of an earlier MCloud does not send the users to the grid: `./zebrunner.sh start` refuses it and starts nothing until `./zebrunner.sh setup` writes the new one; the htpasswd file of the basic authentication of an earlier MCloud (`configuration/stf-proxy/htpasswd/mcloud.htpasswd`) is not used any more, `start` warns about it.
 
+### Metrics
+
+The Prometheus metrics of the farm are an option, off by default: set `METRICS_ENABLED=true` in `variables.env` and run `./zebrunner.sh restart` (`./zebrunner.sh setup` keeps the values). `start` makes the metrics token (`METRICS_TOKEN` of `variables.env`, 48 characters; set another one of at least 32 letters, digits and `._~+/=-`, then `restart`), and `stf-proxy` serves the metrics to that token as `Bearer`:
+
+| Path | What |
+| --- | --- |
+| `/mcloud/metrics/grid` | the metrics of the grid: the devices and their status, the queue, the sessions of every device by outcome (completed, aborted, not started), the waits in the queue and the durations of the sessions, the JVM of the hub, see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#metrics) |
+| `/mcloud/metrics/stf` | the metrics of STF: the devices, the users and the groups, the state and the battery of every device, the process of `stf-api`, see [ZEBRUNNER.md of STF](https://github.com/zebrunner/stf/blob/develop/ZEBRUNNER.md#metrics) |
+
+```yaml
+scrape_configs:
+  - job_name: mcloud-grid
+    scheme: https
+    metrics_path: /mcloud/metrics/grid
+    authorization:
+      credentials_file: /etc/prometheus/mcloud-metrics-token
+    static_configs:
+      - targets: ["mcloud.example.com"]
+  - job_name: mcloud-stf
+    scheme: https
+    metrics_path: /mcloud/metrics/stf
+    scrape_interval: 30s
+    authorization:
+      credentials_file: /etc/prometheus/mcloud-metrics-token
+    static_configs:
+      - targets: ["mcloud.example.com"]
+```
+
+- The metrics token opens these two paths only, never STF or the grid: `stf-proxy` gives the grid the admin `metrics` with `GRID_AUTH_SECRET` and STF the access token of the admin (`STF_TOKEN`), the client gets neither; no header of the client reaches them. `/mcloud/grid/admin/MetricsServlet` with an access token of an admin of STF works as before.
+- Without the option the paths answer `404`, the grid does not map its metrics (`METRICS_ENABLED` of `grid.env`) and records nothing, and `stf-api` starts no metrics of its process: nothing runs for the metrics. With it the metrics are computed when they are asked: the grid counts the events of the sessions in memory, STF reads its devices, users and groups at every scrape (a scrape every 30 s is enough for it).
+- `configuration/stf-proxy/metrics.conf` (written by `setup` and `start`) has the metrics token and `STF_TOKEN`: it is readable for its owner only. A `METRICS_TOKEN` of other characters stops `start`: `stf-proxy` would read it as a part of its configuration.
+- The nodes have metrics of their own: `METRICS_ENABLED` of [mcloud-agent](https://github.com/zebrunner/mcloud-agent#metrics).
+
 ### Files and secrets
 
-`variables.env`, `backup/settings.env`, the key of the certificate (`configuration/stf-proxy/ssl/ssl.key`), the access token of the auto mode of `adb-relay` (`configuration/adb-relay/stf-token`), the private key and the access token of the WireGuard tunnel (`configuration/wireguard/private-key`, `configuration/wireguard/stf-token`), the variables of the grid (`grid.env`, `STF_TOKEN`, `GRID_AUTH_SECRET` and the settings of the grid), the secret of the grid for `stf-proxy` (`configuration/stf-proxy/grid-auth.conf`), the archive of the database (`backup/rethinkdb.tar.gz`), the [encrypted archives](#encrypted-backup) (`backup/encrypted`, the folder `700`), the credentials of the DNS provider of [ACME](#acme) (`acme.env`), the secrets of the MDM (`mdm.env`, the env files of its services `configuration/mdm/env/*.env`, `configuration/stf-proxy/mdm/server-mdm.conf` with its enrollment token and, with `MDM_ADMIN_PUBLIC=true`, its admin token) and their backups hold the secrets of the deployment: `setup`, `start`, `backup` and `restore` keep them readable for their owner only (`600`). Run `zebrunner.sh` as the user of the deployment; a `sudo ./zebrunner.sh` gives the files it writes back to the owner of the folder.
+`variables.env`, `backup/settings.env`, the key of the certificate (`configuration/stf-proxy/ssl/ssl.key`), the access token of the auto mode of `adb-relay` (`configuration/adb-relay/stf-token`), the private key and the access token of the WireGuard tunnel (`configuration/wireguard/private-key`, `configuration/wireguard/stf-token`), the variables of the grid (`grid.env`, `STF_TOKEN`, `GRID_AUTH_SECRET` and the settings of the grid), the secret of the grid for `stf-proxy` (`configuration/stf-proxy/grid-auth.conf`), the metrics token and `STF_TOKEN` for `stf-proxy` (`configuration/stf-proxy/metrics.conf`, see [Metrics](#metrics)), the archive of the database (`backup/rethinkdb.tar.gz`), the [encrypted archives](#encrypted-backup) (`backup/encrypted`, the folder `700`), the credentials of the DNS provider of [ACME](#acme) (`acme.env`), the secrets of the MDM (`mdm.env`, the env files of its services `configuration/mdm/env/*.env`, `configuration/stf-proxy/mdm/server-mdm.conf` with its enrollment token and, with `MDM_ADMIN_PUBLIC=true`, its admin token) and their backups hold the secrets of the deployment: `setup`, `start`, `backup` and `restore` keep them readable for their owner only (`600`). Run `zebrunner.sh` as the user of the deployment; a `sudo ./zebrunner.sh` gives the files it writes back to the owner of the folder.
 
 ## Nodes
 
@@ -722,6 +755,7 @@ The values are the ones of docker (`768m`, `2g`); a change of `.env` needs `./ze
 | `/mcloud/grid/admin/AllSessionsServlet` | the own active sessions as JSON, all of them for an admin |
 | `/mcloud/wd/hub/sessions` | the same as `/mcloud/grid/admin/AllSessionsServlet`: the path of the sessions of MCloud 3.0 for the tools of the earlier farms |
 | `/mcloud/grid/admin/MetricsServlet` | the Prometheus metrics of the grid, for an admin of STF |
+| `/mcloud/metrics/grid`, `/mcloud/metrics/stf` | the Prometheus metrics of the grid and of STF with the metrics token, see [Metrics](#metrics) |
 | `POST /mcloud/grid/admin/TerminateSessionServlet` | terminates a session with the access token of its user (or of an admin), see [mcloud-grid](https://github.com/zebrunner/mcloud-grid#terminating-a-session) |
 
 ## Playwright
