@@ -111,6 +111,7 @@ proxy_volumes=(-v "${MCLOUD}/configuration/stf-proxy/nginx.conf:/etc/nginx/nginx
   -v "${MCLOUD}/configuration/stf-proxy/grid-auth.conf:/etc/nginx/grid-auth.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/trusted-proxies.conf:/etc/nginx/trusted-proxies.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf:/etc/nginx/nodes-grid.conf:ro"
+  -v "${MCLOUD}/configuration/stf-proxy/metrics.conf:/etc/nginx/metrics.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/mdm:/etc/nginx/mdm:ro")
 mqtt_volumes=(-v "${MCLOUD}/configuration/mdm/mqtt.conf:/etc/nginx/nginx.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/ssl:/etc/nginx/ssl:ro")

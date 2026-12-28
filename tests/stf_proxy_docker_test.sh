@@ -88,7 +88,8 @@ check "the setup without the WireGuard tunnel: the nodes register on STF_PORT" '
 proxy_volumes=(-v "${MCLOUD}/configuration/stf-proxy/nginx.conf:/etc/nginx/nginx.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/grid-auth.conf:/etc/nginx/grid-auth.conf:ro"
   -v "${MCLOUD}/configuration/stf-proxy/trusted-proxies.conf:/etc/nginx/trusted-proxies.conf:ro"
-  -v "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf:/etc/nginx/nodes-grid.conf:ro")
+  -v "${MCLOUD}/configuration/stf-proxy/nodes-grid.conf:/etc/nginx/nodes-grid.conf:ro"
+  -v "${MCLOUD}/configuration/stf-proxy/metrics.conf:/etc/nginx/metrics.conf:ro")
 run_check "nginx -t of the configuration of http" docker run --rm "${proxy_volumes[@]}" "$NGINX" nginx -t
 
 section "the stand-ins"
@@ -125,6 +126,10 @@ printf '%s\n' 'events {}' 'http {' '  server {' '    listen 3000;' \
   '      add_header X-MCloud-Admin $admin;' \
   '      add_header X-MCloud-Token $token;' \
   '      return 204;' \
+  '    }' \
+  '    location = /api/v1/metrics {' \
+  '      default_type text/plain;' \
+  '      return 200 "stf $request_method $request_uri authorization=[$http_authorization] cookie=[$http_cookie] agent=[$http_user_agent]\n";' \
   '    }' \
   '    location ~ /echo-headers$ {' \
   '      default_type text/plain;' \
@@ -270,6 +275,35 @@ for path in /mcloud /mcloud/ /mcloud/grid/api/hub /mcloud/grid/api/proxy /mcloud
   /mcloud/grid/admin/DevicesServletX; do
   check "${path} of the grid is not for the users" "404" "$(http_code "$path" --path-as-is -H "Authorization: Bearer admin-token")"
 done
+
+section "the metrics of the farm"
+# 48 characters as the one of ./zebrunner.sh start and more: a map of the token by the header would not take it
+METRICS_TOKEN="0123456789abcdef0123456789abcdef0123456789abcdef-a-longer-metrics-token"
+for path in /mcloud/metrics/grid /mcloud/metrics/stf; do
+  check "${path} answers 404 with the metrics off (the default)" "404" \
+    "$(http_code "$path" -H "Authorization: Bearer ${METRICS_TOKEN}")"
+done
+# the configuration ./zebrunner.sh start writes with METRICS_ENABLED=true (tests/zebrunner_test.sh)
+# shellcheck disable=SC2016 # the variables of nginx
+printf '%s\n' 'map "" $metrics_enabled { default 1; }' "map \"\" \$metrics_token { default \"${METRICS_TOKEN}\"; }" \
+  'map "" $metrics_stf_authorization { default "Bearer admin-token"; }' > "${MCLOUD}/configuration/stf-proxy/metrics.conf"
+run_check "stf-proxy reads the metrics on" docker exec stf-proxy-test nginx -s reload
+sleep 1
+for path in /mcloud/metrics/grid /mcloud/metrics/stf; do
+  check "${path} needs the metrics token" "401 401 401 401" \
+    "$(http_code "$path") $(http_code "$path" -H "Authorization: Bearer wrong") $(http_code "$path" -H "Authorization: Bearer admin-token") $(http_code "$path" -H "Cookie: ssid=good")"
+done
+metrics_client=(-A curl -H "Authorization: Bearer ${METRICS_TOKEN}" -H "Cookie: ssid=good" -H "X-MCloud-User: forged"
+  -H "X-MCloud-Admin: false" -H "X-MCloud-Auth: forged")
+check "the grid gets the admin of the metrics with the secret, no header of the client" \
+  "grid GET /grid/admin/MetricsServlet upgrade=[] connection=[] agent=[] auth=[${GRID_SECRET}] user=[metrics] admin=[true] token=[] authorization=[] cookie=[]" \
+  "$(body /mcloud/metrics/grid "${metrics_client[@]}")"
+check "STF gets the access token of the admin, not the metrics token or the cookie of the client" \
+  "stf GET /api/v1/metrics authorization=[Bearer admin-token] cookie=[] agent=[]" "$(body /mcloud/metrics/stf "${metrics_client[@]}")"
+check "the query of the client does not reach them" "grid GET /grid/admin/MetricsServlet" \
+  "$(body '/mcloud/metrics/grid?x=1' "${metrics_client[@]}" | cut -d' ' -f1-3)"
+check "the other paths of the metrics are not routes" "404" "$(http_code /mcloud/metrics/rethinkdb "${metrics_client[@]}")"
+
 check "the decision about the grid is not a route of the users" "403" "$(http_code /api/v1/zebrunner/hub-auth "${john[@]}")"
 check "another case of it neither" "403" "$(http_code /API/v1/Zebrunner/Hub-Auth "${john[@]}")"
 check "the screen tickets are not a route of the users" "403 403" \
