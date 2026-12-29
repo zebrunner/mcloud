@@ -194,7 +194,7 @@ The completion asks the `zebrunner.sh` of the command line for the candidates (`
 | `TAG_SELENIUM_HUB` | `3.3.1` | the tag of `public.ecr.aws/zebrunner/mcloud-grid`: on `develop` the newest image of the `develop` of mcloud-grid, a release pins the latest release of mcloud-grid |
 | `TAG_RETHINKDB` | `2.4.4-bookworm-slim` | the tag of `rethinkdb` |
 | `TAG_STF` | `3.3.1` | the tag of `public.ecr.aws/zebrunner/stf`: on `develop` the newest image of the `develop` of zebrunner/stf, a release pins the latest release of zebrunner/stf |
-| `TAG_MDM` | `1.1` | the tag of `public.ecr.aws/zebrunner/mcloud-mdm` (the MDM): on `develop` the newest image of the `develop` of mcloud-mdm, a release pins the latest release of mcloud-mdm |
+| `TAG_MDM` | `1.1.1` | the tag of `public.ecr.aws/zebrunner/mcloud-mdm` (the MDM): on `develop` the newest image of the `develop` of mcloud-mdm, a release pins the latest release of mcloud-mdm |
 | `TAG_NANOHUB` | `0.2.0` | the tag of `ghcr.io/micromdm/nanohub` (the MDM of iOS) |
 | `TAG_MDM_MYSQL` | `8.4.13` | the tag of `mysql` (the storage of NanoHUB): a patch version, so two setups of a commit run the same MySQL; a newer one of 8.4 is a change of this tag |
 | `TAG_HMDM` | `0.1.9` | the tag of `headwindmdm/hmdm` (the MDM of Android, amd64 only) |
